@@ -1,0 +1,13 @@
+{
+    "_feature": "ExponentialHeightFog",
+    "_metadata": {
+        "description": "ExponentialHeightFog scene settings overwrite (Time of Day - Day)"
+    },
+    "fogLightingInfluence": 0.75,
+    "volumetricFogAlbedo": {
+        "x": 0.9628770351409912,
+        "y": 0.9628770351409912,
+        "z": 0.9628770351409912,
+        "w": 1.0
+    }
+}

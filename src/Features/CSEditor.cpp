@@ -196,7 +196,7 @@ void CSEditor::DrawSettings()
 	EnsureWeatherListLoaded();
 
 	ImGui::BeginDisabled(!EditorWindow::CanBeOpen());
-	if (Util::Button(T(TKEY("open_editor"), "Open CS Editor"), { -1, 0 }))
+	if (Util::Button(T(TKEY("open_editor"), "Open Auralis Editor"), { -1, 0 }))
 		OpenEditorWindow();
 	ImGui::EndDisabled();
 }

@@ -1,0 +1,13 @@
+{
+    "_feature": "GrassLighting",
+    "_metadata": {
+        "description": "GrassLighting scene settings overwrite (Time of Day - Day)"
+    },
+    "Glossiness": 41.74599838256836,
+    "SpecularStrength": 0.41499999165534973,
+    "ComplexGrassThreshold": 0.035999998450279236,
+    "CanopyOcclusion": 0.8299999833106995,
+    "ClumpShading": 0.28999999165534973,
+    "PBRWrappedLightingAmount": 0.5329999923706055,
+    "BasicGrassBrightness": 0.4699999988079071
+}

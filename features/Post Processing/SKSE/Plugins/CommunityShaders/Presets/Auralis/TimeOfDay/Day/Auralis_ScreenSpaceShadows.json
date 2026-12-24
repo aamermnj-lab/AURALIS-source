@@ -1,0 +1,7 @@
+{
+    "_feature": "ScreenSpaceShadows",
+    "_metadata": {
+        "description": "ScreenSpaceShadows scene settings overwrite (Time of Day - Day)"
+    },
+    "SurfaceThickness": 0.012000000104308128
+}

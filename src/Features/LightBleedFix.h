@@ -27,7 +27,7 @@ struct LightBleedFix : Feature
 	/** @brief The subtitle under the feature's name in the settings header; no key features. */
 	virtual std::pair<std::string, std::vector<std::string>> GetFeatureSummary() override
 	{
-		return { T("feature.light_bleed_fix.description", "Community Shaders integration feature for Light Bleed Fix"), {} };
+		return { T("feature.light_bleed_fix.description", "Auralis integration for Light Bleed Fix"), {} };
 	}
 
 	/** @brief Disables the feature when the Light Bleed Fix plugin is not installed. */

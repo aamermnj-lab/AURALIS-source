@@ -1,6 +1,6 @@
 ---
 name: upstream
-description: Triage recent commits from the downstream forks alandtse/open-shaders (dev) and InTheBottle/Bottled-Shaders (Bottle-Compendium), dedupe them against community-shaders/skyrim-community-shaders dev and its open and past PRs, port what upstream needs, and open one PR per item against dev from branches on the invoking maintainer's own fork. Args - a time window ("1d", "3d", "since 2026-10-10") and/or explicit commits ("open:<sha>", "bottle:<sha>"); add "--auto" to skip the approval checkpoint.
+description: Triage recent commits from the downstream fork alandtse/open-shaders (dev), dedupe them against community-shaders/skyrim-community-shaders dev and its open and past PRs, port what upstream needs, and open one PR per item against dev from branches on the invoking maintainer's own fork. Args - a time window ("1d", "3d", "since 2026-10-10") and/or explicit commits ("open:<sha>"); add "--auto" to skip the approval checkpoint.
 ---
 
 # /upstream: port fork commits into dev
@@ -12,7 +12,7 @@ Any maintainer can run this skill. Branches are always pushed to **the invoking 
 ## 0. Inputs
 
 - **Window:** default is the last 1 day of activity on each fork. Use the fork's last commit date, not today's date.
-- **Explicit commits:** `open:<sha>` / `bottle:<sha>`. When given, triage only those (window ignored).
+- **Explicit commits:** `open:<sha>`. When given, triage only those (window ignored).
 - **`--auto`:** skip the checkpoint in step 3 for `port-clean` and `port-adapted` items only. `needs-decision` items are never ported under `--auto`; they are reported and wait for a maintainer's approval. Never set `--auto` for scheduled or unattended runs.
 
 ## 1. Setup
@@ -38,9 +38,8 @@ ensure_remotes() {
 ensure_remotes <<'EOF' &&
 upstream https://github.com/community-shaders/skyrim-community-shaders
 open     https://github.com/alandtse/open-shaders
-bottle   https://github.com/InTheBottle/Bottled-Shaders
 EOF
-git fetch upstream dev && git fetch open dev && git fetch bottle Bottle-Compendium
+git fetch upstream dev && git fetch open dev
 ```
 
 On a mismatch, stop and ask the maintainer. Never fetch or push through an unexpected remote.
@@ -82,7 +81,7 @@ pip install -q git+https://github.com/alandtse/hlslkit.git   # buffer-scan only;
     git log --first-parent --since="$cutoff" <remote/branch>
     ```
 
-- Expand every **sync** in the window, because its branch carries fork fixes that `--first-parent` never shows, often untagged and dated before the window. Detect a merge-shaped sync by structure, not message: open-shaders lands syncs as PR merges whose second parent is the sync branch tip, and Bottled's are plain `Merge ... 'upstream/dev'` merges.
+- Expand every **sync** in the window, because its branch carries fork fixes that `--first-parent` never shows, often untagged and dated before the window. Detect a merge-shaped sync by structure, not message: open-shaders lands syncs as PR merges whose second parent is the sync branch tip.
 
     ```bash
     [ "$(git merge-base <sha>^1 upstream/dev)" != "$(git merge-base <sha> upstream/dev)" ]   # true = sync
@@ -132,7 +131,6 @@ There is no committed ledger. The record of what has been ported is the `Ported 
 - For every function, member or setting it modifies: grep upstream/dev.
 - Known fork-only areas, which are hints only and must still be verified:
     - **open-shaders:** NeuralRendering, FoveatedRender, ShadowAtlas/ShadowScheduler/ShadowCasterManager (SCM), CSUtility, LazyShader, the VR HMD mask, DLSS stereo fallback, CommonLib bumps beyond upstream's pinned version.
-    - **Bottled:** SnowCover, ReverseZ, lite lighting variants (`NoWetness`/`NoSnowCover` flags), SkySync helpers absent upstream.
 - If a commit depends on earlier fork-only work, name that prerequisite in the reason.
 - **VR is fork-only.** Community Shaders does not support VR; only open-shaders does. A commit whose fix, symptom or reasoning is VR-only (per-eye or HMD paths, `isVR` branches, VR shader configs, a repro that only happens in VR) is `not-relevant (VR-only)`, even when the code it touches exists upstream. When a commit mixes VR and flat changes, port only the flat part. Never cite VR behaviour to justify a port, and never ask for VR testing in a PR.
 
@@ -157,7 +155,7 @@ Outcomes: `port-clean`, `port-adapted`, `already-upstream (#NNNN)`, `in-open-PR 
 
 ## 4. Port, one item at a time
 
-1. Branch from fresh upstream/dev: `git checkout -B port/<fork>-<slug> upstream/dev`, where `<fork>` is `open` or `bottle`. If the session requires a specific branch prefix, use `<prefix>-<slug>`. Use one branch per logical change; combine only tightly coupled items.
+1. Branch from fresh upstream/dev: `git checkout -B port/<fork>-<slug> upstream/dev`, where `<fork>` is `open`. If the session requires a specific branch prefix, use `<prefix>-<slug>`. Use one branch per logical change; combine only tightly coupled items.
 2. Apply every commit in the item. When it's clean, use `git cherry-pick <sha>` for a single commit. Cherry-pick keeps the original author; then rewrite the message per step 6 with `git commit --amend`. For a grouped item (step 2a), apply the group's exact recorded SHAs in order without committing, then make one commit for the whole group: `git cherry-pick -n <sha-1> <sha-2> ... <sha-n>` followed by `git commit --author="<original author>"`, with a step 6 message whose `Ported from` line names every source SHA (add `Co-authored-by:` for any other original authors). Never use a `<first>^..<last>` range, which can pull in filtered or side-branch commits. A merge commit is never part of a group; cherry-pick it on its own with `-m 1`. Otherwise port the whole item by hand and commit with `git commit --author="<original author>"`. Whatever the route, the committed result holds only flat changes: for a commit that mixes VR and flat changes (or a group that includes any VR-only commit or VR hunks), apply without committing (`git cherry-pick -n <sha>`, or `git cherry-pick -n -m 1 <sha>` for a merge; the group's SHAs in order for a group), revert the VR hunks, then commit with the original author, and say in the step 6 body which VR parts were dropped.
 3. **Re-derive the claim.** Write one sentence explaining why the commit's reasoning holds in _upstream's_ code. If it doesn't hold, stop and reclassify.
 4. Run the C++ checklist and fix whatever applies:

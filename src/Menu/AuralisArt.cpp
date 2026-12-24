@@ -29,10 +29,11 @@ namespace Auralis
 			return slot.picture;
 		}
 
-		Slot logo, headerName, homeName, about;
+		Slot logo, sun, headerName, homeName, about;
 	}
 
 	const Picture& Logo() { return Load(logo, "auralis-logo.png"); }
+	const Picture& Sun() { return Load(sun, "auralis-sun.png"); }
 	const Picture& HeaderName() { return Load(headerName, "auralis-name-small.png"); }
 	const Picture& HomeName() { return Load(homeName, "auralis-name.png"); }
 	const Picture& AboutPicture() { return Load(about, "auralis-about.png"); }

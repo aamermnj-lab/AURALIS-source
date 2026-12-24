@@ -1,0 +1,19 @@
+{
+    "_feature": "PhysicalSky",
+    "_metadata": {
+        "description": "PhysicalSky scene settings overwrite (Weather - Dusk)",
+        "timeOfDayEnabled": true
+    },
+    "cloudMap": {
+        "procedural": {
+            "parameters": {
+                "coverageGain": {
+                    "range": {
+                        "z": 0.4449999928474426,
+                        "w": 0.05999999865889549
+                    }
+                }
+            }
+        }
+    }
+}

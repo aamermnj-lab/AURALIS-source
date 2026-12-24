@@ -1,0 +1,11 @@
+{
+    "_feature": "ImageBasedLighting",
+    "_metadata": {
+        "description": "ImageBasedLighting scene settings overwrite (Time of Day - Day)"
+    },
+    "EnvIBLScale": 6.079999923706055,
+    "SkyIBLScale": 0.5,
+    "EnvIBLSaturation": 1.0299999713897705,
+    "SkyIBLSaturation": 0.8999999761581421,
+    "DALCAmount": 0.9900000095367432
+}

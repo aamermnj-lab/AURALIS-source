@@ -196,7 +196,6 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	FirstTimeSetupCompleted,
 	SkipClearCacheConfirmation,
 	ShowPerformanceOverlay,
-	AutoHideFeatureList,
 	ReduceUIAnimations,
 	AnimationSpeed,
 	FeatureListSort,
@@ -736,18 +735,19 @@ void Menu::Init()
 	handler.TypeHash = ImHashStr("CommunityShaders");
 	handler.UserData = this;
 	handler.ReadOpenFn = [](ImGuiContext*, ImGuiSettingsHandler*, const char*) -> void* { return (void*)1; };
-	// "Collapsed=" / "Expanded=": comma-separated feature list sections, as SetFeatureSectionExpanded keys them
-	static constexpr std::string_view kCollapsedKey = "Folded=";
-	static constexpr std::string_view kExpandedKey = "Unfolded=";
 	handler.ReadLineFn = [](ImGuiContext*, ImGuiSettingsHandler* h, void*, const char* line) {
 		auto* menu = static_cast<Menu*>(h->UserData);
 		const std::string_view text(line);
 		float w, ht;
-		int side;
 		if (sscanf(line, "DisplaySize=%f,%f", &w, &ht) == 2) {
 			menu->lastDisplaySize = { w, ht };
-		} else if (sscanf(line, "SidePanel=%d", &side) == 1) {
-			menu->sidePanelLayout = side != 0;
+		} else if (ImVec4 rect; sscanf(line, "Window=%f,%f,%f,%f", &rect.x, &rect.y, &rect.z, &rect.w) == 4) {
+			if (std::isfinite(rect.x) && std::isfinite(rect.y) && rect.z > 0.0f && rect.w > 0.0f) {
+				menu->windowPos = ImVec2(rect.x, rect.y);
+				menu->windowSize = ImVec2(rect.z, rect.w);
+			}
+		} else if (int full; sscanf(line, "FullScreen=%d", &full) == 1) {
+			menu->fullScreen = full != 0;
 		} else if (text.starts_with("Pinned=")) {
 			menu->pinnedFeatures.clear();
 			for (auto name : std::views::split(text.substr(7), ',')) {
@@ -756,18 +756,15 @@ void Menu::Init()
 					std::ranges::find(menu->pinnedFeatures, entry) == menu->pinnedFeatures.end())
 					menu->pinnedFeatures.push_back(std::move(entry));
 			}
-		} else if (const bool collapsed = text.starts_with(kCollapsedKey); collapsed || text.starts_with(kExpandedKey)) {
-			for (auto name : std::views::split(text.substr((collapsed ? kCollapsedKey : kExpandedKey).size()), ',')) {
-				std::string section(name.begin(), name.end());
-				if (!section.empty())
-					menu->featureSectionExpansion[std::move(section)] = !collapsed;
-			}
 		}
 	};
 	handler.WriteAllFn = [](ImGuiContext*, ImGuiSettingsHandler* h, ImGuiTextBuffer* buf) {
 		const auto* menu = static_cast<const Menu*>(h->UserData);
 		auto& ds = ImGui::GetIO().DisplaySize;
-		buf->appendf("[%s][Data]\nDisplaySize=%g,%g\nSidePanel=%d\n", h->TypeName, ds.x, ds.y, menu->sidePanelLayout ? 1 : 0);
+		buf->appendf("[%s][Data]\nDisplaySize=%g,%g\n", h->TypeName, ds.x, ds.y);
+		if (menu->windowSize.x > 0.0f)
+			buf->appendf("Window=%g,%g,%g,%g\n", menu->windowPos.x, menu->windowPos.y, menu->windowSize.x, menu->windowSize.y);
+		buf->appendf("FullScreen=%d\n", menu->fullScreen ? 1 : 0);
 		if (!menu->pinnedFeatures.empty()) {
 			std::string pinned = "Pinned=";
 			for (size_t i = 0; i < menu->pinnedFeatures.size(); ++i) {
@@ -776,18 +773,6 @@ void Menu::Init()
 				pinned += menu->pinnedFeatures[i];
 			}
 			buf->appendf("%s\n", pinned.c_str());
-		}
-		for (const bool expanded : { false, true }) {
-			std::string sections;
-			for (const auto& [section, isExpanded] : menu->featureSectionExpansion) {
-				if (isExpanded != expanded)
-					continue;
-				if (!sections.empty())
-					sections += ',';
-				sections += section;
-			}
-			if (!sections.empty())
-				buf->appendf("%s%s\n", (expanded ? kExpandedKey : kCollapsedKey).data(), sections.c_str());
 		}
 		buf->append("\n");
 	};
@@ -867,6 +852,8 @@ void Menu::DrawSettings()
 	if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && (ImGui::GetIO().WantTextInput || popupOpenLastFrame))
 		suppressNextEscape = true;
 
+	if (focusFeatureSearch || !pendingFeatureSelection.empty() || pendingFeatureStep != 0)
+		SetMinimized(false);
 	ApplyWindowLayout();
 	auto versionStr = Util::GetFormattedVersion(Plugin::VERSION);
 	auto expectedTag = std::format("v{}", versionStr);
@@ -874,31 +861,27 @@ void Menu::DrawSettings()
 	// Use ### to keep a stable window ID regardless of the title text, preserving docking state
 	auto title = std::format("{}###CommunityShaders", displayTitle);
 
-	// The title bar only shows while docked; the window cannot be asked before it begins, so last frame's state stands in
-	static bool wasDocked = false;
-	ImGuiWindowFlags windowFlags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar;
-	if (!wasDocked)
-		windowFlags |= ImGuiWindowFlags_NoTitleBar;
-
 	bool keepOpen = true;
-	Util::BeginWithRoundedClose(title.c_str(), &keepOpen, windowFlags);
+	ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking;
+	if (minimized)
+		flags |= ImGuiWindowFlags_NoResize;
+	else if (fullScreen)
+		flags |= ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBringToFrontOnFocus;
+	Util::BeginWithRoundedClose(title.c_str(), &keepOpen, flags);
 	if (!keepOpen)
 		Close();
-	{
-		const bool isDocked = ImGui::IsWindowDocked();
-		wasDocked = isDocked;
-
+	const float textScale = ImGui::GetStyle().FontScaleMain;
+	TrackWindow();
+	if (minimized) {
+		DispatchShortcuts();
+		shownFeature = nullptr;
+		MenuHeaderRenderer::RenderMinimized();
+	} else {
 		// Before anything draws, so a shortcut's request reaches the header and feature list this frame.
 		DispatchShortcuts();
 
-		MenuHeaderRenderer::RenderHeader(isDocked);
-		Util::DrawRecacheBanner();
-
-		const float footerHeight = MenuHeaderRenderer::GetStatusBarHeight();
-
 		// Static storage for menu state - must persist across frames
 		static size_t selectedMenu = 0;
-		auto& categoryExpansionStates = featureSectionExpansion;
 
 		shownFeature = nullptr;
 		FeatureListRenderer::Hooks listHooks{
@@ -915,10 +898,8 @@ void Menu::DrawSettings()
 			featureSearch,
 			focusFeatureSearch,
 			pendingFeatureSelection,
-			categoryExpansionStates,
 			[&]() { DrawGeneralSettings(); },
 			[&]() { DrawAdvancedSettings(); },
-			footerHeight,
 			listHooks);
 
 		MenuHeaderRenderer::RenderStatusBar();
@@ -928,6 +909,8 @@ void Menu::DrawSettings()
 		Util::DrawRestoreSavedSettingsConfirmation();
 	}
 	ImGui::End();
+	ImGui::GetStyle().FontScaleMain = textScale;
+	ImGui::UpdateCurrentFontSize(0.0f);
 
 	// After every watched feature has drawn; records the change an interaction that ended this frame made
 	undoHistory.EndFrame();
@@ -939,23 +922,45 @@ void Menu::DrawSettings()
 
 void Menu::ApplyWindowLayout()
 {
-	const auto layoutCond = (resetLayout || layoutChangeRequested) ? ImGuiCond_Always : ImGuiCond_FirstUseEver;
-	resetLayout = false;
-	layoutChangeRequested = false;
-
-	if (!sidePanelLayout) {
-		ImGui::SetNextWindowPos(Util::GetNativeViewportSizeScaled(0.5f), layoutCond, ImVec2(0.5f, 0.5f));
-		ImGui::SetNextWindowSize(Util::GetNativeViewportSizeScaled(ThemeManager::Constants::CENTERED_MENU_SIZE_RATIO), layoutCond);
-		return;
-	}
-
 	const auto* viewport = ImGui::GetMainViewport();
-	const float margin = ThemeManager::Constants::SIDE_PANEL_MARGIN * Util::GetUIScale();
-	const float maxWidth = viewport->WorkSize.x * ThemeManager::Constants::SIDE_PANEL_MAX_SCREEN_SHARE;
-	const float minWidth = (std::min)(ImGui::GetFontSize() * ThemeManager::Constants::SIDE_PANEL_MIN_WIDTH_EM, maxWidth);
-	const float width = std::clamp(viewport->WorkSize.x * ThemeManager::Constants::SIDE_PANEL_WIDTH_RATIO, minWidth, maxWidth);
-	ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + margin, viewport->WorkPos.y + margin), layoutCond);
-	ImGui::SetNextWindowSize(ImVec2(width, viewport->WorkSize.y - margin * 2.0f), layoutCond);
+	const ImVec2 screen = viewport->Size;
+	if (windowSize.x <= 0.0f) {
+		windowSize = ImVec2(ImTrunc(screen.x * 0.84f), ImTrunc(screen.y * 0.84f));
+		windowPos = ImVec2(ImTrunc(viewport->Pos.x + (screen.x - windowSize.x) * 0.5f), ImTrunc(viewport->Pos.y + (screen.y - windowSize.y) * 0.5f));
+	}
+	const bool place = std::exchange(placeWindow, false);
+	if (minimized) {
+		const float em = ImGui::GetFontSize();
+		ImGui::SetNextWindowSize(ImVec2(ImTrunc(em * 14.0f), ImTrunc(em * 2.6f)));
+		if (place)
+			ImGui::SetNextWindowPos(fullScreen ? ImVec2(viewport->Pos.x + em, viewport->Pos.y + em) : windowPos);
+	} else if (fullScreen) {
+		ImGui::SetNextWindowPos(viewport->Pos);
+		ImGui::SetNextWindowSize(screen);
+	} else {
+		ImGui::SetNextWindowSizeConstraints(ImVec2(screen.x * 0.5f, screen.y * 0.5f), screen);
+		if (place) {
+			ImGui::SetNextWindowPos(windowPos);
+			ImGui::SetNextWindowSize(windowSize);
+		}
+	}
+}
+
+void Menu::TrackWindow()
+{
+	const auto* window = ImGui::GetCurrentWindow();
+	if (minimized)
+		return;
+	if (!fullScreen && (window->Pos.x != windowPos.x || window->Pos.y != windowPos.y || window->Size.x != windowSize.x || window->Size.y != windowSize.y)) {
+		windowPos = window->Pos;
+		windowSize = window->Size;
+		ImGui::MarkIniSettingsDirty();
+	}
+	// Text shrinks with the window, so the ring, the list and the page keep their places
+	const auto* viewport = ImGui::GetMainViewport();
+	const float share = (std::min)(window->Size.x / viewport->Size.x, window->Size.y / viewport->Size.y);
+	ImGui::GetStyle().FontScaleMain *= std::clamp(share, 0.6f, 1.0f);
+	ImGui::UpdateCurrentFontSize(0.0f);
 }
 
 void Menu::SaveSettings()
@@ -1011,19 +1016,6 @@ bool Menu::IsFeaturePinned(const std::string& shortName) const
 	return std::ranges::find(pinnedFeatures, shortName) != pinnedFeatures.end();
 }
 
-void Menu::SetFeatureSectionExpanded(const std::string& section, bool expanded)
-{
-	featureSectionExpansion[section] = expanded;
-	ImGui::MarkIniSettingsDirty();
-}
-
-void Menu::SetAllFeatureSectionsExpanded(bool expanded)
-{
-	for (auto& [section, isExpanded] : featureSectionExpansion)
-		isExpanded = expanded;
-	ImGui::MarkIniSettingsDirty();
-}
-
 void Menu::SetFeaturePinned(const std::string& shortName, bool pinned)
 {
 	const auto it = std::ranges::find(pinnedFeatures, shortName);
@@ -1033,15 +1025,6 @@ void Menu::SetFeaturePinned(const std::string& shortName, bool pinned)
 		pinnedFeatures.erase(it);
 	else
 		return;
-	ImGui::MarkIniSettingsDirty();
-}
-
-void Menu::SetSidePanelLayout(bool enabled)
-{
-	if (sidePanelLayout == enabled)
-		return;
-	sidePanelLayout = enabled;
-	layoutChangeRequested = true;
 	ImGui::MarkIniSettingsDirty();
 }
 
@@ -1714,8 +1697,28 @@ bool Menu::IsPreviewFlying()
 	return editorWindow && editorWindow->IsPreviewFlying();
 }
 
+void Menu::SetFullScreen(bool full)
+{
+	fullScreen = full;
+	placeWindow = true;
+	ImGui::MarkIniSettingsDirty();
+}
+
+void Menu::SetMinimized(bool shrink)
+{
+	minimized = shrink;
+	placeWindow = true;
+}
+
+void Menu::ResetWindow()
+{
+	windowSize = {};
+	placeWindow = true;
+}
+
 void Menu::Open()
 {
+	SetMinimized(false);
 	open = true;
 }
 

@@ -111,8 +111,8 @@ void PostProcessing::DrawSettings()
 		presets.onClick = [] { PresetsPageRenderer::Open(); };
 
 		auto& openEditor = pageActions[1];
-		openEditor.label = T("menu.presets.open_cs_editor", "CS Editor");
-		openEditor.tooltip = T("menu.presets.open_cs_editor_tooltip", "Open the CS Editor for weather, lighting, and scene editing.");
+		openEditor.label = T("menu.presets.open_cs_editor", "Auralis Editor");
+		openEditor.tooltip = T("menu.presets.open_cs_editor_tooltip", "Open the Auralis Editor for weather, lighting, and scene editing.");
 		openEditor.icon = MenuIcons::kCSEditor;
 		openEditor.onClick = [] { CSEditor::OpenEditorWindow(); };
 	}

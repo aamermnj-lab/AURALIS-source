@@ -263,17 +263,17 @@ void Skin::ClearExternalWetness(uint32_t a_formID)
 	externalWetnessMap.erase(a_formID);
 }
 
-extern "C" __declspec(dllexport) uint32_t BottledShaders_WetnessAPIVersion()
+extern "C" __declspec(dllexport) uint32_t Auralis_WetnessAPIVersion()
 {
 	return 1;
 }
 
-extern "C" __declspec(dllexport) void BottledShaders_SetActorWetness(uint32_t a_formID, float a_sweat, float a_wet)
+extern "C" __declspec(dllexport) void Auralis_SetActorWetness(uint32_t a_formID, float a_sweat, float a_wet)
 {
 	globals::features::skin.SetExternalWetness(a_formID, a_sweat, a_wet);
 }
 
-extern "C" __declspec(dllexport) void BottledShaders_ClearActorWetness(uint32_t a_formID)
+extern "C" __declspec(dllexport) void Auralis_ClearActorWetness(uint32_t a_formID)
 {
 	globals::features::skin.ClearExternalWetness(a_formID);
 }

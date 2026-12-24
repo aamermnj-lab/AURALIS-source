@@ -1,0 +1,14 @@
+{
+    "_feature": "PostProcessing",
+    "_metadata": {
+        "description": "PostProcessing scene settings overwrite (Weather)",
+        "timeOfDayEnabled": true
+    },
+    "Color Grading and Tone Mapping": {
+        "settings": {
+            "inOutGamma": {
+                "z": 0.9679999947547913
+            }
+        }
+    }
+}

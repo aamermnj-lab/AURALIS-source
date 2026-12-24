@@ -1,0 +1,44 @@
+{
+    "_feature": "PostProcessing",
+    "_metadata": {
+        "description": "PostProcessing scene settings overwrite (Time of Day - Day)"
+    },
+    "Color Grading and Tone Mapping": {
+        "settings": {
+            "oklchSaturation": {
+                "x": 1.4270000457763672,
+                "y": 1.0140000581741333,
+                "z": 0.0
+            },
+            "oklchColorMixer": {
+                "2": {
+                    "x": 0.6230000257492065,
+                    "y": 0.6890000104904175,
+                    "z": -0.2709999978542328
+                },
+                "1": {
+                    "x": 0.02199999988079071,
+                    "y": 0.9039999842643738
+                },
+                "0": {
+                    "x": 0.10100000351667404
+                },
+                "4": {
+                    "x": 0.11699999868869781,
+                    "y": 1.6699999570846558,
+                    "z": -1.0
+                }
+            },
+            "inOutGamma": {
+                "z": 0.9210000038146973,
+                "w": 1.9010000228881836
+            }
+        }
+    },
+    "COD Bloom": {
+        "settings": {
+            "Threshold": 2.059999942779541,
+            "BlendFactor": 0.1599999964237213
+        }
+    }
+}

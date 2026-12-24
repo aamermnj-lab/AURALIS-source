@@ -1,0 +1,8 @@
+{
+    "_feature": "ExponentialHeightFog",
+    "_metadata": {
+        "description": "ExponentialHeightFog scene settings overwrite (Time of Day - Night)"
+    },
+    "vanillaFogStrength": 0.20000000298023224,
+    "fogLightingInfluence": 0.6100000143051147
+}

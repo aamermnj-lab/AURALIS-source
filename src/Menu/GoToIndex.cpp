@@ -304,7 +304,7 @@ namespace GoToIndex
 			addCommand("clear_cache", T("menu.palette.cmd_clear_cache", "Clear shader cache..."),
 				[] { Util::RequestClearShaderCacheConfirmation(); });
 			if (EditorWindow::CanBeOpen())
-				addCommand("cs_editor", T("menu.palette.cmd_cs_editor", "Open CS Editor"), {}, hint(Ids::kOpenEditor), Ids::kOpenEditor);
+				addCommand("cs_editor", T("menu.palette.cmd_cs_editor", "Open Auralis Editor"), {}, hint(Ids::kOpenEditor), Ids::kOpenEditor);
 			if (globals::features::effects11.loaded)
 				addCommand("effects11_editor", T("menu.palette.cmd_effects11_editor", "Open Effects 11 editor"), [] { Effects11Editor::GetSingleton().Open(true); }, hotkey(menuSettings.Effects11EditorKey));
 			addCommand("overlay", T("menu.palette.cmd_overlay", "Toggle performance overlay"), [] { auto& overlay = globals::features::performanceOverlay; if (overlay.loaded) overlay.SetShowInOverlay(!overlay.IsOverlayVisible()); }, hotkey(menuSettings.OverlayToggleKey));

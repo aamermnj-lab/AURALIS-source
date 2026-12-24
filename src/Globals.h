@@ -64,6 +64,8 @@ struct CapsuleShadows;
 struct HairBacklighting;
 struct NightEye;
 struct ColoredFires;  // Diablo edit
+struct ShadowBudget;  // Diablo edit
+struct BloodyWater;  // Diablo edit
 struct FurShells;
 struct DetailMaps;
 struct LandscapeSeams;
@@ -188,6 +190,8 @@ namespace globals
 		extern HairBacklighting hairBacklighting;
 		extern NightEye nightEye;
 		extern ColoredFires coloredFires;  // Diablo edit
+		extern ShadowBudget shadowBudget;  // Diablo edit
+		extern BloodyWater bloodyWater;  // Diablo edit
 		extern FurShells furShells;
 		extern DetailMaps detailMaps;
 		extern LandscapeSeams landscapeSeams;

@@ -49,7 +49,7 @@ namespace
 		{ Ids::kShadersCache, "menu.settings.skip_clear_cache_dialogue", "Skip Clear Cache Dialogue" },
 		// Keybindings
 		{ Ids::kKeybindings, "menu.settings.toggle_key", "Toggle Key:" },
-		{ Ids::kKeybindings, "menu.settings.cs_editor_toggle_key", "CS Editor Toggle Key:" },
+		{ Ids::kKeybindings, "menu.settings.cs_editor_toggle_key", "Auralis Editor Toggle Key:" },
 		{ Ids::kKeybindings, "menu.settings.effects11_editor_key", "Effects 11 Editor Key:" },
 		{ Ids::kKeybindings, "menu.settings.overlay_toggle_key", "Overlay Toggle Key:" },
 		{ Ids::kKeybindings, "menu.settings.screenshot_key", "Screenshot Key:" },
@@ -62,14 +62,12 @@ namespace
 		{ Ids::kLanguage, "menu.settings.language", "Language" },
 		// Behavior
 		{ Ids::kHeaderEffects, "menu.settings.show_status_bar", "Show Status Bar" },
-		{ Ids::kStyling, "menu.settings.auto_hide_feature_list", "Auto-hide Feature List" },
 		{ Ids::kStyling, "menu.settings.ui_animations", "UI animations" },
 		{ Ids::kStyling, "menu.settings.animation_speed", "Animation speed" },
 		{ Ids::kStyling, "menu.settings.feature_list_order", "Feature List Order" },
 		{ Ids::kStyling, "menu.settings.require_shift_to_dock", "Require Shift to Dock" },
 		{ Ids::kStyling, "menu.settings.tooltip_hover_delay", "Tooltip Hover Delay" },
 		{ Ids::kStyling, "menu.settings.warn_forced_settings", "Warn When Settings Are Forced" },
-		{ Ids::kStyling, "menu.settings.reset_window_layout", "Reset Window Layout" },
 		// Theme
 		{ Ids::kTheme, "menu.settings.theme_preset", "Theme Preset" },
 		{ Ids::kTheme, "menu.settings.open_themes_folder", "Open Themes Folder" },
@@ -1017,7 +1015,7 @@ void SettingsTabRenderer::RenderKeybindingsSection(SettingsState& state)
 	{
 		Util::SectionCard card("##KeysMenusEditors", ICON_TI_LAYOUT_COLUMNS, T("menu.settings.keys_menus_editors", "Menus & Editors"));
 		KeybindingRow(T("menu.settings.toggle_key", "Toggle Key:"), settings.ToggleKey, defaults.ToggleKey, state.settingToggleKey, "Change##toggle");
-		KeybindingRow(T("menu.settings.cs_editor_toggle_key", "CS Editor Toggle Key:"), settings.CSEditorToggleKey, defaults.CSEditorToggleKey, state.settingCSEditorToggleKey, "Change##CSEditorToggle");
+		KeybindingRow(T("menu.settings.cs_editor_toggle_key", "Auralis Editor Toggle Key:"), settings.CSEditorToggleKey, defaults.CSEditorToggleKey, state.settingCSEditorToggleKey, "Change##CSEditorToggle");
 		KeybindingRow(T("menu.settings.effects11_editor_key", "Effects 11 Editor Key:"), settings.Effects11EditorKey, defaults.Effects11EditorKey, state.settingEffects11EditorKey, "Change##Effects11Editor");
 	}
 
@@ -1105,8 +1103,6 @@ void SettingsTabRenderer::RenderInterfaceOptions()
 
 	Util::SeparatorTextWithFont(T("menu.settings.section_window_layout", "Window & Layout"), Menu::FontRole::Subheading);
 
-	Util::CheckboxTip(T("menu.settings.auto_hide_feature_list", "Auto-hide Feature List"), &globals::menu->GetSettings().AutoHideFeatureList, T("menu.settings.auto_hide_feature_list_tooltip", "Automatically hides the left feature list panel. Move cursor to the left edge to show it."));
-
 	{
 		FontRoleGuard comboFont(Menu::FontRole::Body);
 		const char* sortModes[] = {
@@ -1119,10 +1115,6 @@ void SettingsTabRenderer::RenderInterfaceOptions()
 		if (ImGui::Combo(T("menu.settings.feature_list_order", "Feature List Order"), &sortIndex, sortModes, IM_ARRAYSIZE(sortModes)))
 			sort = sortIndex == 1 ? Menu::FeatureSortMode::Alphabetical : Menu::FeatureSortMode::Category;
 	}
-
-	if (Util::Button(T("menu.settings.reset_window_layout", "Reset Window Layout")))
-		globals::menu->resetLayout = true;
-	Util::HoverTip(T("menu.settings.reset_window_layout_tooltip", "Moves the menu window back to the centre of the screen at its default size."));
 
 	if (Util::CheckboxTip(T("menu.settings.require_shift_to_dock", "Require Shift to Dock"), &globals::menu->GetSettings().RequireShiftToDock, T("menu.settings.require_shift_to_dock_tooltip", "When enabled, you must hold Shift while dragging to dock/snap windows. Prevents accidental docking."))) {
 		ImGui::GetIO().ConfigDockingWithShift = globals::menu->GetSettings().RequireShiftToDock;

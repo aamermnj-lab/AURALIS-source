@@ -22,94 +22,83 @@ namespace
 	constexpr float kUnsavedDotRatio = 0.22f;
 	constexpr float kCommandGroupGapRatio = 3.0f;
 
-	// Diablo edit: mockup header and footer, sizes in font heights
-	constexpr float kHeaderEm = 8.2f;
-	constexpr float kHeaderMaxShare = 0.21f;
-	constexpr float kFooterEm = 4.4f;
-	float g_footerTop = 0.0f;
+	// Diablo edit: no window frame, the sun and the orbit carry the menu
+	Auralis::Shell g_shell;
 
-	Auralis::IconFn IconOf(Util::Icons::Kind kind)
+	bool WindowButton(const char* id, Util::Icons::Kind kind, float& right, float y, const char* tip)
 	{
-		return [kind](ImDrawList* dl, ImVec2 pos, float size, ImU32 color) { Util::Icons::Draw(dl, kind, pos, size, color); };
-	}
-
-	void RenderWindowControls(Menu* menu)
-	{
-		const bool sidePanel = menu->IsSidePanelLayout();
-		if (Util::Icons::IconButton("##MenuLayout", sidePanel ? Util::Icons::Kind::Centered : Util::Icons::Kind::SidePanel))
-			menu->SetSidePanelLayout(!sidePanel);
-		if (auto _tt = Util::HoverTooltipWrapper()) {
-			ImGui::Text("%s", sidePanel ? T("menu.layout_centered_tooltip", "Center the menu on screen.") :
-			                              T("menu.layout_side_panel_tooltip", "Dock the menu to the edge of the screen so the game stays visible while you adjust settings."));
-		}
-
-		ImGui::SameLine();
-		if (Util::Icons::IconButton("##CloseMenu", Util::Icons::Kind::Close))
-			menu->Close();
+		right -= ImGui::GetFrameHeight();
+		ImGui::SetCursorScreenPos(ImVec2(right, y));
+		ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32_BLACK_TRANS);
+		ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32_BLACK_TRANS);
+		const bool pressed = Util::Icons::IconButton(id, kind);
+		ImGui::PopStyleColor(2);
 		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::Text("%s", T("menu.close_tooltip", "Close the menu (Esc)."));
+			ImGui::Text("%s", tip);
+		right -= ImGui::GetStyle().ItemInnerSpacing.x;
+		return pressed;
 	}
 }
 
-void MenuHeaderRenderer::RenderHeader(bool isDocked)
+Auralis::Shell MenuHeaderRenderer::RenderFrame(bool wide, int group)
 {
 	auto* menu = globals::menu;
-	if (!menu) {
-		logger::error("MenuHeaderRenderer::RenderHeader: globals::menu is null, cannot render header");
-		return;
-	}
-
 	ImGuiWindow* window = ImGui::GetCurrentWindow();
 	Auralis::BeginMenu(window, menu->GetSettings().ReduceUIAnimations, menu->GetSettings().AnimationSpeed);
 
-	const auto& style = ImGui::GetStyle();
-	const float em = ImGui::GetFontSize();
-	const ImVec2 rowOrigin = ImGui::GetCursorScreenPos();
-	const float right = rowOrigin.x + ImGui::GetContentRegionAvail().x;
-	const ImVec2 winMin = window->Pos;
-	const ImVec2 winMax(winMin.x + window->Size.x, winMin.y + window->Size.y);
-	g_footerTop = ImTrunc(rowOrigin.y + ImGui::GetContentRegionAvail().y - GetStatusBarHeight());
+	g_shell = Auralis::MeasureShell(window->Pos, ImVec2(window->Pos.x + window->Size.x, window->Pos.y + window->Size.y), wide, !menu->IsFullScreen());
+	const auto& s = g_shell;
 	auto* dl = ImGui::GetWindowDrawList();
+	Auralis::Veil(dl, s);
+	Auralis::SunDial(dl, s, Auralis::Sun(), Auralis::HeaderName(), group);
 
-	// Docked, the tab names the window and has its own close button
-	if (isDocked) {
-		Auralis::Backdrop(dl, ImVec2(winMin.x, rowOrigin.y - style.WindowPadding.y), winMax, winMin.y, g_footerTop);
-		return;
+	{
+		MenuFonts::FontRoleGuard versionFont(Menu::FontRole::Subtext);
+		ImGui::SetCursorScreenPos(ImVec2(s.min.x + 46.0f * s.k, s.max.y - 46.0f * s.k));
+		const auto version = std::format("v{}", Util::GetFormattedVersion(Plugin::VERSION));
+		Util::TextUnformattedDisabled(version.c_str());
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::Text("%s", Util::GetBuildLabel().c_str());
 	}
 
-	const float frame = ImGui::GetFrameHeight();
-	const float controls = frame * 2.0f + style.ItemSpacing.x;
-	const float brandWidth = right - rowOrigin.x - controls - em * 2.0f;
-	float height = ImMin(em * kHeaderEm, window->Size.y * kHeaderMaxShare);
-	height = ImTrunc(ImMax(ImMin(height, brandWidth * 0.36f + em), frame * 2.0f + em));
-	const float bottom = ImTrunc(winMin.y + height);
-
-	Auralis::Backdrop(dl, winMin, winMax, bottom, g_footerTop);
-	const float pad = ImTrunc(height * 0.08f);
-	Auralis::Brand(dl, ImVec2(rowOrigin.x + em * 0.8f, winMin.y + pad), height - pad * 2.0f, brandWidth, Auralis::Logo(), Auralis::HeaderName(),
-		T("menu.header.tagline", "Skyrim Community Shader Fork"));
-
-	ImGui::SetCursorScreenPos(ImVec2(right - controls, rowOrigin.y));
-	ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32_BLACK_TRANS);
-	ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32_BLACK_TRANS);
-	RenderWindowControls(menu);
-	ImGui::PopStyleColor(2);
-
-	const auto version = Util::GetFormattedVersion(Plugin::VERSION);
-	const auto versionText = std::format("v{}", version);
-	ImGui::SetCursorScreenPos(ImVec2(right - ImGui::CalcTextSize(versionText.c_str()).x - style.FramePadding.x, rowOrigin.y + frame + style.ItemSpacing.y * 0.5f));
-	Util::TextUnformattedDisabled(versionText.c_str());
-	if (auto _tt = Util::HoverTooltipWrapper())
-		ImGui::Text("%s", Util::GetBuildLabel().c_str());
-
-	ImGui::SetCursorScreenPos(ImVec2(rowOrigin.x, bottom + 1.0f));
-	ImGui::Dummy(ImVec2(0.0f, 0.0f));
-	ImGui::SetCursorScreenPos(ImVec2(rowOrigin.x, bottom + 1.0f));
+	float x = s.panel ? s.max.x - 18.0f * s.k : s.pageMax.x;
+	const float y = s.min.y + (s.panel ? 14.0f : 22.0f) * s.k;
+	if (WindowButton("##CloseMenu", Util::Icons::Kind::Close, x, y, T("menu.close_tooltip", "Close the menu (Esc).")))
+		menu->Close();
+	if (s.panel) {
+		if (WindowButton("##FullMenu", Util::Icons::Kind::Maximize, x, y, T("menu.full_screen_tooltip", "Fill the screen.")))
+			menu->SetFullScreen(true);
+	} else if (WindowButton("##WindowMenu", Util::Icons::Kind::Restore, x, y, T("menu.window_tooltip", "Back to a window you can move and resize.")))
+		menu->SetFullScreen(false);
+	if (WindowButton("##MinimizeMenu", Util::Icons::Kind::Minimize, x, y, T("menu.minimize_tooltip", "Shrink the menu to a small bar.")))
+		menu->SetMinimized(true);
+	return g_shell;
 }
 
-float MenuHeaderRenderer::GetStatusBarHeight()
+void MenuHeaderRenderer::RenderMinimized()
 {
-	return ImTrunc(ImGui::GetFontSize() * kFooterEm) - ImGui::GetStyle().WindowPadding.y;
+	auto* menu = globals::menu;
+	ImGuiWindow* window = ImGui::GetCurrentWindow();
+	const float em = ImGui::GetFontSize();
+	const ImVec2 min = window->Pos, max(min.x + window->Size.x, min.y + window->Size.y);
+	auto* dl = window->DrawList;
+	dl->AddRectFilled(min, max, ImGui::GetColorU32(IM_COL32(3, 5, 7, 244)), em * 0.5f);
+	dl->AddRect(ImVec2(min.x + 0.5f, min.y + 0.5f), ImVec2(max.x - 0.5f, max.y - 0.5f), ImGui::GetColorU32(ImGuiCol_Border), em * 0.5f, 0, 1.0f);
+
+	const auto& name = Auralis::HeaderName();
+	if (name.texture && name.size.y > 0.0f) {
+		const float h = em * 1.7f;
+		const ImVec2 p(min.x + em * 0.8f, (min.y + max.y - h) * 0.5f);
+		dl->AddImage(name.texture, p, ImVec2(p.x + h * name.size.x / name.size.y, p.y + h), ImVec2(0, 0), ImVec2(1, 1), ImGui::GetColorU32(IM_COL32_WHITE));
+	}
+
+	float x = max.x - em * 0.5f;
+	const float y = (min.y + max.y - ImGui::GetFrameHeight()) * 0.5f;
+	if (WindowButton("##CloseMenu", Util::Icons::Kind::Close, x, y, T("menu.close_tooltip", "Close the menu (Esc).")))
+		menu->Close();
+	const bool twice = ImGui::IsWindowHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
+	if (WindowButton("##RestoreMenu", Util::Icons::Kind::Maximize, x, y, T("menu.restore_tooltip", "Open the menu again.")) || twice)
+		menu->SetMinimized(false);
 }
 
 void MenuHeaderRenderer::RenderStatusBar()
@@ -120,30 +109,22 @@ void MenuHeaderRenderer::RenderStatusBar()
 		return;
 
 	const auto& style = ImGui::GetStyle();
-	ImGuiWindow* window = ImGui::GetCurrentWindow();
+	const auto& s = g_shell;
 	const float em = ImGui::GetFontSize();
-	const float left = ImGui::GetCursorScreenPos().x;
-	const float right = left + ImGui::GetContentRegionAvail().x;
-	const float middle = ImTrunc((g_footerTop + window->Pos.y + window->Size.y) * 0.5f);
-	const float buttonY = ImTrunc(middle - em);
+	const float left = s.pageMin.x;
+	const float right = s.pageMax.x;
+	const float buttonY = ImTrunc(s.pageMax.y + 14.0f * s.k);
+	const float middle = ImTrunc(s.max.y - 32.0f * s.k);
 	auto* i18n = I18n::GetSingleton();
 
 	const bool dirty = menu->HasUnsavedChanges();
 	const char* saveLabel = T("menu.save_settings", "Save Settings");
 	const char* revertLabel = T("menu.revert_settings", "Revert");
 	const char* clearCacheLabel = T("menu.clear_shader_cache", "Clear Shader Cache");
-	const float overlap = em * 0.35f;
-	const float square = em * 3.2f;
-	float saveWidth = Auralis::SlantButtonWidth(saveLabel);
-	float revertWidth = Auralis::SlantButtonWidth(revertLabel);
-	float clearWidth = Auralis::SlantButtonWidth(clearCacheLabel);
-	if (saveWidth + revertWidth + clearWidth > right - left)
-		clearWidth = square;
-	if (saveWidth + revertWidth + clearWidth > right - left)
-		revertWidth = square;
+	const float saveX = right - Auralis::PillButtonWidth(saveLabel, true) - em * 0.4f;
 
 	ImGui::SetCursorScreenPos(ImVec2(left, buttonY));
-	if (Auralis::SlantButton(clearCacheLabel, IconOf(Util::Icons::Kind::Refresh), false, false, clearWidth))
+	if (Auralis::PillButton(clearCacheLabel, false, false))
 		Util::RequestClearShaderCacheConfirmation();
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", T("menu.clear_shader_cache_tooltip",
@@ -153,16 +134,14 @@ void MenuHeaderRenderer::RenderStatusBar()
 							  "Clearing will mean that shaders are recompiled only when the game re-encounters them."));
 	}
 
-	const float saveX = right - saveWidth;
-	const float revertX = saveX - revertWidth + overlap;
-	ImGui::SetCursorScreenPos(ImVec2(revertX, buttonY));
-	if (Auralis::SlantButton(revertLabel, IconOf(Util::Icons::Kind::Reload), false, false, revertWidth))
+	ImGui::SetCursorScreenPos(ImVec2(left + Auralis::PillButtonWidth(clearCacheLabel, false) + em * 0.8f, buttonY));
+	if (Auralis::PillButton(revertLabel, false, false))
 		Util::RequestRestoreSavedSettingsConfirmation();
 	if (auto _tt = Util::HoverTooltipWrapper())
 		ImGui::Text("%s", T("menu.revert_settings_tooltip", "Discard unsaved changes and reload your saved settings."));
 
 	ImGui::SetCursorScreenPos(ImVec2(saveX, buttonY));
-	if (Auralis::SlantButton(saveLabel, IconOf(Util::Icons::Kind::Save), true, Util::IsButtonFlashing(saveLabel, 200))) {
+	if (Auralis::PillButton(saveLabel, true, Util::IsButtonFlashing(saveLabel, 200))) {
 		Util::NotifyButtonFlash(saveLabel);
 		menu->SaveSettings();
 	}
@@ -170,9 +149,9 @@ void MenuHeaderRenderer::RenderStatusBar()
 		ImGui::Text("%s", T("menu.save_settings_tooltip", "Save all settings so they are kept after the game restarts.\nShortcut: Ctrl+S"));
 
 	MenuFonts::FontRoleGuard fontGuard(Menu::FontRole::Subtext);
-	float rightEdge = revertX - em;
+	float rightEdge = right;
 	const float textY = ImTrunc(middle - ImGui::GetFrameHeight() * 0.5f);
-	const float rowStartX = left + clearWidth + em;
+	const float rowStartX = left + em * 0.5f;
 	if (dirty) {
 		const char* unsavedLabel = T("menu.unsaved_changes", "Unsaved changes");
 		const float dot = ImGui::GetFontSize() * kUnsavedDotRatio;
@@ -196,7 +175,7 @@ void MenuHeaderRenderer::RenderStatusBar()
 		return;
 
 	float leftEnd = rowStartX;
-	ImGui::PushClipRect(ImVec2(rowStartX, g_footerTop), ImVec2(rightEdge, window->Pos.y + window->Size.y), true);
+	ImGui::PushClipRect(ImVec2(rowStartX, s.pageMax.y), ImVec2(rightEdge, s.max.y), true);
 	const struct ClipScope
 	{
 		~ClipScope() { ImGui::PopClipRect(); }

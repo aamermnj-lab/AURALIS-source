@@ -6,6 +6,7 @@
 #include <cfloat>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 namespace Auralis
 {
@@ -23,6 +24,11 @@ namespace Auralis
 		ImVec2 g_rowPrevLine;
 		ImGuiWindow* g_gutterWindow = nullptr;
 		ImVec2 g_gutterPos;
+
+		const char* const* g_stepNames = nullptr;
+		int g_steps = 0;
+		int g_stepNow = 0;
+		int g_stepPick = -1;
 
 		constexpr ImGuiID kInlineSalt = 0x41555241u;
 		constexpr ImGuiID kValueSalt = 0x4C495300u;
@@ -77,13 +83,30 @@ namespace Auralis
 			dl->PrimWriteVtx(d, uv, cd);
 		}
 
-		void Ring(ImDrawList* dl, const ImVec2& c, float r, float lit)
+		void Sun(ImDrawList* dl, const ImVec2& c, float size, float turn, float lit)
 		{
+			const float r = size * 0.42f;
 			for (int i = 3; i > 0 && lit > 0.0f; --i)
-				dl->AddCircleFilled(c, r + r * 0.24f * i, U32(Accent(0.11f * lit)));
-			dl->AddCircleFilled(c, r, U32(White()));
-			const ImVec4 off = ImGui::GetStyleColorVec4(ImGuiCol_PopupBg);
-			dl->AddCircleFilled(c, r * 0.68f, U32(Mix(ImVec4(off.x, off.y, off.z, 1.0f), Accent(), 0.25f + lit * 0.75f)));
+				dl->AddCircleFilled(c, size * (0.62f + 0.22f * i), U32(Accent(0.09f * lit)));
+			for (int i = 0; i < 12; ++i) {
+				const float a = turn + i * IM_PI / 6.0f;
+				const float reach = size * ((i % 3 ? 0.74f : 0.98f) + lit * 0.08f);
+				const ImVec2 d(std::cos(a), std::sin(a));
+				dl->AddLine(ImVec2(c.x + d.x * size * 0.55f, c.y + d.y * size * 0.55f), ImVec2(c.x + d.x * reach, c.y + d.y * reach), U32(White(0.9f)), ImMax(1.0f, size * 0.09f));
+			}
+			dl->AddCircleFilled(c, r, U32(ImVec4(0.012f, 0.02f, 0.027f, 1.0f)));
+			dl->AddCircle(c, r, U32(Mix(White(), Accent(), lit * 0.35f)), 0, ImMax(1.5f, size * 0.13f));
+		}
+
+		void Beam(ImDrawList* dl, float x0, float x1, float at, float y, float lit)
+		{
+			const float thick = ImMax(2.0f, ImTrunc(ImGui::GetFontSize() * 0.16f));
+			const float top = ImTrunc(y - thick * 0.5f);
+			dl->AddRectFilled(ImVec2(x0, ImTrunc(y)), ImVec2(x1, ImTrunc(y) + 1.0f), U32(Accent(0.28f + lit * 0.15f)));
+			const float mid = x0 + (at - x0) * 0.6f;
+			const ImU32 none = U32(Accent(0.0f)), blue = U32(Accent(0.95f)), hot = U32(White());
+			dl->AddRectFilledMultiColor(ImVec2(x0, top), ImVec2(mid, top + thick), none, blue, blue, none);
+			dl->AddRectFilledMultiColor(ImVec2(mid, top), ImVec2(at, top + thick), blue, hot, hot, blue);
 		}
 
 		struct Row
@@ -108,11 +131,11 @@ namespace Auralis
 
 			const float em = ImGui::GetFontSize();
 			const float left = window->DC.CursorStartPos.x;
-			const float full = ImTrunc(ImMin(cursor.x + ImGui::GetContentRegionAvail().x - left, em * 46.0f));
-			if (full < em * 22.0f)
+			const float full = ImTrunc(ImMin(cursor.x + ImGui::GetContentRegionAvail().x - left, em * 40.0f));
+			if (full < em * 12.0f)
 				return row;
 			row.width = left + full - cursor.x;
-			row.controlX = ImTrunc(left + full - (control > 0.0f ? control : full * 0.60f));
+			row.controlX = ImTrunc(left + full - (control > 0.0f ? control : full * 0.55f));
 			row.on = row.labelWidth + em * 0.8f <= row.controlX - cursor.x;
 			return row;
 		}
@@ -154,7 +177,7 @@ namespace Auralis
 
 	bool LastToggleWasRow() { return g_lastToggleRow; }
 
-	float ToggleLabelInset() { return g_lastToggleRow ? 0.0f : ImTrunc(ImGui::GetFrameHeight() * 1.75f) + ImGui::GetStyle().ItemInnerSpacing.x; }
+	float ToggleLabelInset() { return g_lastToggleRow ? 0.0f : ImTrunc(ImGui::GetFrameHeight() * 1.05f) + ImGui::GetStyle().ItemInnerSpacing.x; }
 
 	float SpacedText(ImDrawList* dl, ImFont* font, float size, const ImVec2& pos, ImU32 color, const char* text, float tracking, bool upper)
 	{
@@ -185,94 +208,155 @@ namespace Auralis
 			dl->AddRectFilledMultiColor(ImVec2(x0, y), ImVec2(x1, y + ImMax(1.0f, thickness)), left, right, right, left);
 	}
 
-	void VerticalRule(ImDrawList* dl, float x, float y0, float y1)
-	{
-		const ImU32 mid = U32(Accent(0.55f)), out = U32(Accent(0.0f));
-		const float m = (y0 + y1) * 0.5f;
-		dl->AddRectFilledMultiColor(ImVec2(x, y0), ImVec2(x + 1.0f, m), out, out, mid, mid);
-		dl->AddRectFilledMultiColor(ImVec2(x, m), ImVec2(x + 1.0f, y1), mid, mid, out, out);
-	}
-
-	void Backdrop(ImDrawList* dl, const ImVec2& min, const ImVec2& max, float headerBottom, float footerTop)
-	{
-		const float w = max.x - min.x, h = max.y - min.y;
-		const ImU32 none = U32(Accent(0.0f));
-		dl->PushClipRect(min, max, true);
-
-		const auto at = [&](float x, float y) { return ImVec2(min.x + w * x, min.y + h * y); };
-		GradQuad(dl, at(0.84f, 0.0f), at(0.905f, 0.0f), at(0.715f, 0.205f), at(0.65f, 0.205f), U32(Accent(0.20f)), U32(Accent(0.13f)), none, none);
-		GradQuad(dl, at(0.905f, 0.0f), at(1.0f, 0.0f), at(1.0f, 0.12f), at(0.80f, 0.205f), U32(Accent(0.07f)), U32(Accent(0.10f)), U32(Accent(0.02f)), none);
-		GradQuad(dl, at(1.0f, 0.0f), at(1.0f, 0.30f), at(0.90f, 0.205f), at(0.96f, 0.05f), U32(Accent(0.10f)), none, none, U32(Accent(0.05f)));
-		GradQuad(dl, at(0.46f, 0.872f), at(0.60f, 0.872f), at(0.53f, 1.0f), at(0.39f, 1.0f), none, none, U32(Accent(0.12f)), U32(Accent(0.26f)));
-		GradQuad(dl, at(0.10f, 0.872f), at(0.46f, 0.872f), at(0.39f, 1.0f), at(0.02f, 1.0f), none, none, U32(Accent(0.10f)), U32(Accent(0.02f)));
-
-		const ImU32 hard = U32(Accent(0.55f)), soft = U32(Accent(0.22f));
-		if (headerBottom > min.y)
-			FadeLine(dl, min.x, max.x, headerBottom, 1.0f, hard, soft);
-		if (footerTop < max.y)
-			FadeLine(dl, min.x, max.x, footerTop, 1.0f, hard, soft);
-		dl->PopClipRect();
-	}
-
-	void SidebarPanel(ImDrawList* dl, const ImVec2& min, const ImVec2& max)
-	{
-		const float w = max.x - min.x, h = max.y - min.y;
-		const ImU32 none = U32(Accent(0.0f));
-		dl->AddRectFilledMultiColor(min, max, U32(Accent(0.07f)), U32(Accent(0.02f)), U32(Accent(0.08f)), U32(Accent(0.15f)));
-		GradQuad(dl, ImVec2(min.x, max.y - h * 0.16f), ImVec2(min.x + w * 0.10f, max.y - h * 0.10f), ImVec2(min.x + w * 0.16f, max.y), ImVec2(min.x, max.y),
-			none, none, U32(Accent(0.04f)), U32(Accent(0.42f)));
-		GradQuad(dl, ImVec2(max.x, min.y + h * 0.60f), ImVec2(max.x, max.y), ImVec2(min.x + w * 0.16f, max.y), ImVec2(min.x + w * 0.16f, max.y),
-			none, U32(Accent(0.09f)), U32(Accent(0.05f)), U32(Accent(0.05f)));
-		dl->AddRectFilledMultiColor(ImVec2(max.x - 1.0f, min.y), max, U32(Accent(0.45f)), U32(Accent(0.45f)), U32(Accent(0.18f)), U32(Accent(0.18f)));
-		dl->AddRectFilledMultiColor(min, ImVec2(min.x + 1.0f, max.y), U32(Accent(0.35f)), U32(Accent(0.35f)), U32(Accent(0.75f)), U32(Accent(0.75f)));
-	}
-
 	void RowGlow(ImDrawList* dl, const ImVec2& min, const ImVec2& max, float hover, float selected, float press)
 	{
-		const float s = ImClamp(selected * 0.26f + hover * 0.10f + press * 0.10f, 0.0f, 0.5f);
+		const float s = ImClamp(selected * 0.16f + hover * 0.09f + press * 0.08f, 0.0f, 0.4f);
 		if (s <= 0.0f)
 			return;
-		dl->AddRectFilledMultiColor(min, max, U32(Accent(s)), U32(Accent(s * 0.22f)), U32(Accent(s * 0.22f)), U32(Accent(s)));
-		if (selected <= 0.0f)
-			return;
-		const float h = max.y - min.y;
-		const float bar = ImMax(2.0f, ImTrunc(h * 0.08f));
-		const ImU32 glow = U32(Accent(0.55f * selected)), none = U32(Accent(0.0f));
-		dl->AddRectFilledMultiColor(ImVec2(min.x + bar, min.y), ImVec2(min.x + bar + h * 0.55f, max.y), glow, none, none, glow);
-		dl->AddRectFilled(min, ImVec2(min.x + bar, max.y), U32(White(selected)));
+		const float mid = min.x + (max.x - min.x) * 0.55f;
+		dl->AddRectFilledMultiColor(min, ImVec2(mid, max.y), U32(Accent(s)), U32(Accent(s * 0.55f)), U32(Accent(s * 0.55f)), U32(Accent(s)));
+		dl->AddRectFilledMultiColor(ImVec2(mid, min.y), max, U32(Accent(s * 0.55f)), U32(Accent(0.0f)), U32(Accent(0.0f)), U32(Accent(s * 0.55f)));
+		if (selected > 0.0f)
+			FadeLine(dl, min.x, min.x + (max.x - min.x) * selected, max.y - 1.0f, 1.0f, U32(White(selected)), U32(Accent(0.0f)));
 	}
 
-	float Brand(ImDrawList* dl, const ImVec2& pos, float height, float maxWidth, const Picture& logo, const Picture& name, const char* tagline)
+	Shell MeasureShell(const ImVec2& min, const ImVec2& max, bool wide, bool panel)
 	{
-		const ImU32 white = U32(White());
-		const float em = ImGui::GetFontSize();
-		float x = pos.x;
-		if (logo.texture && logo.size.y > 0.0f) {
-			const float lw = height * logo.size.x / logo.size.y;
-			dl->AddImage(logo.texture, ImVec2(x, pos.y), ImVec2(x + lw, pos.y + height), ImVec2(0, 0), ImVec2(1, 1), white);
-			x += lw + height * 0.20f;
-			VerticalRule(dl, ImTrunc(x), pos.y + height * 0.08f, pos.y + height * 0.92f);
-			x += height * 0.30f;
+		Shell s;
+		s.panel = panel;
+		wide |= panel;
+		const float w = max.x - min.x, h = max.y - min.y;
+		s.min = min;
+		s.max = max;
+		s.k = ImMin(w / 1600.0f, h / 900.0f);
+		s.centre = ImVec2(min.x, min.y + h * 0.5f);
+		s.listMin = ImVec2(min.x + 600.0f * s.k, min.y + 110.0f * s.k);
+		s.listMax = ImVec2(min.x + 872.0f * s.k, max.y - 70.0f * s.k);
+		const float left = min.x + 890.0f * s.k;
+		const float right = ImMin(max.x - 40.0f * s.k, left + (wide ? 1100.0f : 500.0f) * s.k);
+		s.pageMin = ImVec2(left, min.y + 60.0f * s.k);
+		s.pageMax = ImVec2(right, max.y - 116.0f * s.k);
+		return s;
+	}
+
+	void Veil(ImDrawList* dl, const Shell& s)
+	{
+		const float w = s.max.x - s.min.x;
+		const float solid = s.min.x + w * 0.40f, body = s.pageMin.x + (s.pageMax.x - s.pageMin.x) * 0.55f;
+		const float edge = ImMin(s.max.x, s.pageMax.x + 14.0f * s.k), end = ImMin(s.max.x, edge + w * 0.12f);
+		const ImU32 a = IM_COL32(3, 5, 7, 247), b = IM_COL32(3, 5, 7, 240), c = IM_COL32(3, 5, 7, 230), d = IM_COL32(3, 5, 7, 186), e = IM_COL32(3, 5, 7, 0);
+		const float alpha = ImGui::GetStyle().Alpha;
+		const auto dim = [alpha](ImU32 col) { return (col & ~IM_COL32_A_MASK) | (static_cast<ImU32>((col >> IM_COL32_A_SHIFT) * alpha) << IM_COL32_A_SHIFT); };
+		const auto band = [&](float x0, float x1, ImU32 l, ImU32 r) {
+			if (x1 > x0)
+				dl->AddRectFilledMultiColor(ImVec2(x0, s.min.y), ImVec2(x1, s.max.y), dim(l), dim(r), dim(r), dim(l));
+		};
+		if (s.panel) {
+			const float round = 14.0f * s.k;
+			dl->AddRectFilled(s.min, s.max, dim(IM_COL32(3, 5, 7, 244)), round);
+			dl->AddRect(ImVec2(s.min.x + 0.5f, s.min.y + 0.5f), ImVec2(s.max.x - 0.5f, s.max.y - 0.5f), U32(Accent(0.35f)), round, 0, 1.0f);
+			return;
 		}
-		const float nh = height * 0.64f, ny = pos.y + height * 0.16f;
-		if (name.texture && name.size.y > 0.0f) {
-			const float nw = nh * name.size.x / name.size.y;
-			dl->AddImage(name.texture, ImVec2(x, ny), ImVec2(x + nw, ny + nh), ImVec2(0, 0), ImVec2(1, 1), white);
-			x += nw;
+		band(s.min.x, solid, a, b);
+		band(solid, body, b, c);
+		band(body, edge, c, d);
+		band(edge, end, d, e);
+	}
+
+	void SunDial(ImDrawList* dl, const Shell& s, const Picture& sun, const Picture& name, int current)
+	{
+		const float turn = Glide(ImGui::GetID("##SunTurn"), static_cast<float>(current) * 12.0f * IM_PI / 180.0f, 6.0f);
+		const float w = 620.0f * s.k;
+		if (sun.texture && sun.size.x > 0.0f) {
+			const float h = w * sun.size.y / sun.size.x;
+			const float cs = std::cos(turn), sn = std::sin(turn);
+			const auto at = [&](float u, float v) {
+				const float x = (u - 0.498f) * w, y = (v - 0.431f) * h;
+				return ImVec2(s.centre.x + x * cs - y * sn, s.centre.y + x * sn + y * cs);
+			};
+			dl->AddImageQuad(sun.texture, at(0, 0), at(1, 0), at(1, 1), at(0, 1), ImVec2(0, 0), ImVec2(1, 0), ImVec2(1, 1), ImVec2(0, 1), U32(ImVec4(1, 1, 1, 1)));
 		} else {
-			x += SpacedText(dl, ImGui::GetFont(), nh * 0.6f, ImVec2(x, ny + nh * 0.2f), white, "AURALIS", em * 0.1f);
+			Sun(dl, s.centre, w * 0.42f, turn, 0.0f);
 		}
-		const float track = em * 0.24f;
-		const float tw = SpacedText(nullptr, ImGui::GetFont(), em, pos, 0, tagline, track);
-		const float gap = height * 0.14f;
-		if (x + gap * 2.0f + tw <= pos.x + maxWidth) {
-			x += gap;
-			VerticalRule(dl, ImTrunc(x), ny + nh * 0.22f, ny + nh * 0.78f);
-			x += gap;
-			SpacedText(dl, ImGui::GetFont(), em, ImVec2(ImTrunc(x), ImTrunc(ny + (nh - em) * 0.5f)), white, tagline, track);
-			x += tw;
+		dl->AddCircle(s.centre, 400.0f * s.k, U32(Accent(0.28f)), 160, 1.0f);
+		if (name.texture && name.size.y > 0.0f) {
+			const float h = 74.0f * s.k;
+			const ImVec2 p(s.min.x + 46.0f * s.k, s.min.y + 28.0f * s.k);
+			dl->AddImage(name.texture, p, ImVec2(p.x + h * name.size.x / name.size.y, p.y + h), ImVec2(0, 0), ImVec2(1, 1), U32(White()));
 		}
-		return x - pos.x;
+	}
+
+	int Orbit(const Shell& s, const char* const* names, int count, int current)
+	{
+		ImGuiWindow* window = ImGui::GetCurrentWindow();
+		ImDrawList* dl = window->DrawList;
+		ImFont* font = ImGui::GetFont();
+		const float size = ImMax(22.0f * s.k, ImGui::GetFontSize());
+		int picked = -1;
+		for (int i = 0; i < count; ++i) {
+			const float a = (static_cast<float>(i) - (count - 1) * 0.5f) * 12.0f * IM_PI / 180.0f;
+			const ImVec2 dot(s.centre.x + std::cos(a) * 400.0f * s.k, s.centre.y + std::sin(a) * 400.0f * s.k);
+			const float r = 7.0f * s.k, half = 22.0f * s.k;
+			const float textX = dot.x + r * 3.0f;
+			const float w = font->CalcTextSizeA(size, FLT_MAX, 0.0f, names[i]).x;
+			const ImRect bb(ImVec2(dot.x - half, dot.y - half), ImVec2(textX + w + r, dot.y + half));
+			const ImGuiID id = window->GetID(names[i]);
+			ImGui::SetCursorScreenPos(bb.Min);
+			ImGui::ItemSize(bb);
+			if (!ImGui::ItemAdd(bb, id))
+				continue;
+			bool hovered = false, held = false;
+			if (ImGui::ButtonBehavior(bb, id, &hovered, &held))
+				picked = i;
+			if (hovered)
+				ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+			const float on = Glide(id, i == current ? 1.0f : 0.0f, 12.0f);
+			const float lit = ImMax(on, Glide(id + 1, hovered ? 1.0f : 0.0f, 18.0f));
+			for (int g = 3; g > 0 && on > 0.0f; --g)
+				dl->AddCircleFilled(dot, r + r * 0.6f * g, U32(Accent(0.12f * on)));
+			dl->AddCircleFilled(dot, r, U32(Mix(ImVec4(0.012f, 0.02f, 0.027f, 1.0f), White(), on)));
+			dl->AddCircle(dot, r, U32(Mix(Accent(), White(), on)), 0, ImMax(1.0f, 1.5f * s.k));
+			dl->AddText(font, size, ImVec2(ImTrunc(textX), ImTrunc(dot.y - size * 0.5f)), U32(Mix(ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled), White(), lit)), names[i]);
+			ImGui::RenderNavCursor(bb, id);
+		}
+		return picked;
+	}
+
+	float OrbitRowHeight() { return ImTrunc(ImGui::GetFontSize() * 1.85f); }
+
+	bool OrbitRow(const char* label, bool selected, const ImVec4& color, bool selectOnNav)
+	{
+		ImGuiContext& g = *ImGui::GetCurrentContext();
+		ImGuiWindow* window = ImGui::GetCurrentWindow();
+		if (window->SkipItems)
+			return false;
+		const float em = g.FontSize, h = OrbitRowHeight();
+		const ImGuiID id = window->GetID(label);
+		const ImVec2 pos = window->DC.CursorPos;
+		const char* end = ImGui::FindRenderedTextEnd(label);
+		const float on = Glide(id, selected ? 1.0f : 0.0f, 14.0f);
+		const float inset = em * (1.1f + on * 1.35f);
+		const float w = ImGui::CalcTextSize(label, end).x;
+		const ImRect bb(pos, ImVec2(ImMax(window->WorkRect.Max.x, pos.x + em), pos.y + h));
+		ImGui::ItemSize(ImVec2(inset + w, h), (h - em) * 0.5f);
+		if (!ImGui::ItemAdd(bb, id))
+			return false;
+		bool hovered = false, held = false;
+		bool pressed = ImGui::ButtonBehavior(bb, id, &hovered, &held, ImGuiButtonFlags_AllowOverlap);
+		if (selectOnNav && g.NavJustMovedToId == id && g.NavJustMovedToFocusScopeId == g.CurrentFocusScopeId)
+			pressed = true;
+		if (hovered)
+			ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+		const float lit = Glide(id + 1, hovered ? 1.0f : 0.0f, 18.0f);
+		const float y = ImTrunc(pos.y + h * 0.5f);
+		const float reach = em * ImMax(on * 1.8f, lit * 0.6f);
+		if (reach > 1.0f)
+			window->DrawList->AddRectFilled(ImVec2(pos.x, y), ImVec2(pos.x + reach, y + ImMax(1.0f, em * 0.06f)), U32(Mix(Accent(), White(), on)));
+		ImVec4 ink = color;
+		ink.w *= 0.62f + 0.38f * ImMax(on, lit);
+		window->DrawList->AddText(ImVec2(pos.x + inset, ImTrunc(pos.y + (h - ImGui::GetTextLineHeight()) * 0.5f)), U32(ink), label, end);
+		ImGui::RenderNavCursor(bb, id);
+		return pressed;
 	}
 
 	void AboutCard(const Picture& picture, const char* title, const char* body, const char* quote, float width)
@@ -326,22 +410,19 @@ namespace Auralis
 		}
 	}
 
-	float SlantButtonWidth(const char* label)
+	float PillButtonWidth(const char* label, bool gold)
 	{
-		const float em = ImGui::GetFontSize();
-		return ImTrunc(ImGui::CalcTextSize(label, nullptr, true).x + em * 4.6f);
+		return ImTrunc(ImGui::CalcTextSize(label, nullptr, true).x + ImGui::GetFontSize() * (gold ? 3.4f : 1.0f));
 	}
 
-	bool SlantButton(const char* label, const IconFn& icon, bool gold, bool flash, float width)
+	bool PillButton(const char* label, bool gold, bool flash)
 	{
 		ImGuiWindow* window = ImGui::GetCurrentWindow();
 		if (window->SkipItems)
 			return false;
-		const float em = ImGui::GetFontSize();
-		const float h = ImTrunc(em * 2.0f);
-		const bool iconOnly = width > 0.0f && width < SlantButtonWidth(label);
+		const float em = ImGui::GetFontSize(), h = ImTrunc(em * 2.3f);
 		const ImVec2 pos = window->DC.CursorPos;
-		const ImRect bb(pos, ImVec2(pos.x + (width > 0.0f ? width : SlantButtonWidth(label)), pos.y + h));
+		const ImRect bb(pos, ImVec2(pos.x + PillButtonWidth(label, gold), pos.y + h));
 		const ImGuiID id = window->GetID(label);
 		ImGui::ItemSize(bb.GetSize(), (h - em) * 0.5f);
 		if (!ImGui::ItemAdd(bb, id))
@@ -350,30 +431,25 @@ namespace Auralis
 		const bool pressed = ImGui::ButtonBehavior(bb, id, &hovered, &held);
 		if (hovered)
 			ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-
 		const float lit = ImMax(Glide(id, hovered ? 1.0f : 0.0f, 18.0f), flash ? 1.0f : 0.0f);
-		const float lean = h * 0.42f;
-		const ImVec2 p[4] = { ImVec2(bb.Min.x + lean, bb.Min.y + 0.5f), ImVec2(bb.Max.x, bb.Min.y + 0.5f), ImVec2(bb.Max.x - lean, bb.Max.y - 0.5f), ImVec2(bb.Min.x, bb.Max.y - 0.5f) };
-		const ImVec4 tone = gold ? kGold : Accent();
 		ImDrawList* dl = window->DrawList;
-		const ImVec4 base(0.02f, 0.025f, 0.035f, 0.92f);
-		const ImVec4 hot = Mix(base, ImVec4(tone.x * 0.45f, tone.y * 0.45f, tone.z * 0.45f, 0.95f), (gold ? 0.42f : 0.18f) + lit * 0.35f + (held ? 0.2f : 0.0f));
-		GradQuad(dl, p[0], p[1], p[2], p[3], U32(base), U32(base), U32(hot), U32(hot));
-		if (gold || lit > 0.0f)
-			for (int i = 3; i > 0; --i)
-				dl->AddPolyline(p, 4, U32(ImVec4(tone.x, tone.y, tone.z, (gold ? 0.12f : 0.0f) + lit * 0.07f)), ImDrawFlags_Closed, 1.5f + i * 2.5f);
-		dl->AddPolyline(p, 4, U32(ImVec4(tone.x, tone.y, tone.z, gold ? 1.0f : 0.55f + lit * 0.45f)), ImDrawFlags_Closed, gold ? 2.0f : 1.2f);
-		ImGui::RenderNavCursor(bb, id);
-
 		const char* end = ImGui::FindRenderedTextEnd(label);
-		const float tw = ImGui::CalcTextSize(label, end).x;
-		const ImU32 ink = U32(gold ? kGold : White());
-		const float content = em * 1.1f + (iconOnly ? 0.0f : em * 0.6f + tw);
-		float x = ImTrunc(bb.Min.x + (bb.GetWidth() - content) * 0.5f);
-		if (icon)
-			icon(dl, ImVec2(x, ImTrunc(bb.Min.y + (h - em * 1.1f) * 0.5f)), em * 1.1f, ink);
-		if (!iconOnly)
-			dl->AddText(ImVec2(x + em * 1.7f, ImTrunc(bb.Min.y + (h - ImGui::GetTextLineHeight()) * 0.5f)), ink, label, end);
+		const ImVec2 size = ImGui::CalcTextSize(label, end);
+		const ImVec2 text(ImTrunc(bb.GetCenter().x - size.x * 0.5f), ImTrunc(bb.GetCenter().y - size.y * 0.5f));
+		if (gold) {
+			const auto tone = [](float a) { return U32(ImVec4(kGold.x, kGold.y, kGold.z, a)); };
+			for (int i = 3; i > 0; --i)
+				dl->AddRect(ImVec2(bb.Min.x - i * 1.5f, bb.Min.y - i * 1.5f), ImVec2(bb.Max.x + i * 1.5f, bb.Max.y + i * 1.5f), tone(0.05f + lit * 0.07f), h, 0, 3.0f);
+			dl->AddRectFilled(bb.Min, bb.Max, tone(0.06f + lit * 0.20f + (held ? 0.2f : 0.0f)), h);
+			dl->AddRect(bb.Min, bb.Max, tone(1.0f), h, 0, ImMax(1.0f, em * 0.07f));
+			dl->AddText(text, tone(1.0f), label, end);
+		} else {
+			dl->AddText(text, U32(Mix(White(0.72f), White(), lit)), label, end);
+			const float half = size.x * 0.5f * lit, y = ImTrunc(text.y + size.y + em * 0.12f), x = bb.GetCenter().x;
+			if (half > 1.0f)
+				dl->AddRectFilled(ImVec2(x - half, y), ImVec2(x + half, y + 1.0f), U32(Accent()));
+		}
+		ImGui::RenderNavCursor(bb, id);
 		return pressed;
 	}
 
@@ -387,7 +463,7 @@ namespace Auralis
 		const ImGuiStyle& style = g.Style;
 		const ImGuiID id = window->GetID(label);
 		const float em = g.FontSize;
-		const Row row = PlanRow(window, id, label, 0.0f);
+		const Row row = PlanRow(window, id, label, em * 5.0f);
 		const float w = ImGui::CalcItemWidth();
 		const ImU32 marker = (g.NextItemData.HasFlags & ImGuiNextItemDataFlags_HasColorMarker) ? g.NextItemData.ColorMarker : 0;
 		const ImVec2 pos = window->DC.CursorPos;
@@ -396,12 +472,14 @@ namespace Auralis
 
 		ImRect frame(pos, ImVec2(pos.x + w, pos.y + h));
 		ImRect total(frame.Min, ImVec2(frame.Max.x + (labelSize.x > 0.0f ? style.ItemInnerSpacing.x + labelSize.x : 0.0f), frame.Max.y));
+		const float topLine = ImTrunc(em * 1.45f);
+		const float knob = ImTrunc(em * 0.7f);
 		if (row.on) {
-			frame = ImRect(ImVec2(row.controlX, pos.y), ImVec2(pos.x + row.width, pos.y + h));
+			frame = ImRect(ImVec2(pos.x, pos.y + topLine), ImVec2(pos.x + row.width, pos.y + topLine + ImTrunc(em * 1.45f)));
 			total = ImRect(pos, frame.Max);
 		}
 		const bool canType = !(flags & ImGuiSliderFlags_NoInput);
-		ImGui::ItemSize(total, style.FramePadding.y);
+		ImGui::ItemSize(total, row.on ? 0.0f : style.FramePadding.y);
 		if (row.on)
 			RememberRow(window, id);
 		if (!ImGui::ItemAdd(total, id, &frame, canType ? ImGuiItemFlags_Inputable : 0))
@@ -411,23 +489,28 @@ namespace Auralis
 
 		char text[64];
 		const char* textEnd = text + ImGui::DataTypeFormatString(text, IM_COUNTOF(text), type, data, format);
-		const float valueW = ImGui::CalcTextSize(text, textEnd).x;
+		const float big = ImTrunc(em * 1.35f);
+		const float valueW = row.on ? g.Font->CalcTextSizeA(big, FLT_MAX, 0.0f, text, textEnd).x : ImGui::CalcTextSize(text, textEnd).x;
 		const bool tiny = !row.on && frame.GetWidth() < valueW + em * 4.5f;
 		ImRect track = frame;
-		if (!tiny)
-			track.Max.x = frame.Max.x - ImTrunc(ImMax(valueW + em * 0.7f, row.on ? em * 5.5f : em * 3.2f));
+		if (!tiny && !row.on)
+			track.Max.x = frame.Max.x - ImTrunc(ImMax(valueW + em * 0.7f, em * 3.2f));
 		if (!tiny && track.GetWidth() < em * 2.0f)
 			track = frame;
+		ImRect value(ImVec2(track.Max.x + em * 0.5f, frame.Min.y), frame.Max);
+		if (row.on)
+			value = ImRect(ImVec2(pos.x + row.width - ImMax(valueW, em * 4.5f), pos.y), ImVec2(pos.x + row.width, pos.y + topLine));
 
-		const bool hovered = ImGui::ItemHoverable(frame, id, g.LastItemData.ItemFlags);
+		const bool hovered = ImGui::ItemHoverable(total, id, g.LastItemData.ItemFlags);
+		const bool overValue = !tiny && value.Contains(g.IO.MousePos);
+		const bool overTrack = frame.Contains(g.IO.MousePos);
 		bool typing = canType && ImGui::TempInputIsActive(id);
 		if (!typing) {
-			const bool clicked = hovered && ImGui::IsMouseClicked(0, ImGuiInputFlags_None, id);
+			const bool clicked = hovered && (overValue || overTrack) && ImGui::IsMouseClicked(0, ImGuiInputFlags_None, id);
 			const bool activate = clicked || g.NavActivateId == id;
 			if (activate && clicked)
 				ImGui::SetKeyOwner(ImGuiKey_MouseLeft, id);
-			const bool onValue = clicked && !tiny && g.IO.MousePos.x > track.Max.x + em * 0.5f;
-			if (activate && canType && ((clicked && g.IO.KeyCtrl) || onValue || (g.NavActivateId == id && (g.NavActivateFlags & ImGuiActivateFlags_PreferInput))))
+			if (activate && canType && ((clicked && (g.IO.KeyCtrl || overValue)) || (g.NavActivateId == id && (g.NavActivateFlags & ImGuiActivateFlags_PreferInput))))
 				typing = true;
 			if (activate)
 				memcpy(&g.ActiveIdValueOnActivation, data, ImGui::DataTypeGetInfo(type)->Size);
@@ -442,20 +525,21 @@ namespace Auralis
 		ImDrawList* dl = window->DrawList;
 		const float textY = pos.y + style.FramePadding.y;
 		if (row.on)
-			ImGui::RenderText(ImVec2(pos.x, textY), label);
+			ImGui::RenderText(ImVec2(pos.x, ImTrunc(pos.y + topLine - em * 1.05f)), label);
 		if (typing) {
 			const bool clamp = (flags & ImGuiSliderFlags_ClampOnInput) != 0;
-			if (row.on)
-				ImGui::PushClipRect(frame.Min, frame.Max, true);
-			const bool changed = ImGui::TempInputScalar(frame, id, label, type, data, format, clamp ? min : nullptr, clamp ? max : nullptr);
-			if (row.on)
-				ImGui::PopClipRect();
+			const bool opening = row.on && !ImGui::TempInputIsActive(id);
+			const ImRect box = row.on && !opening ? ImRect(ImVec2(frame.Max.x - ImMin(em * 9.0f, row.width), pos.y), ImVec2(frame.Max.x, pos.y + h)) : row.on ? total : frame;
+			if (opening)
+				ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.0f);
+			const bool changed = ImGui::TempInputScalar(box, id, label, type, data, format, clamp ? min : nullptr, clamp ? max : nullptr);
+			if (opening)
+				ImGui::PopStyleVar();
 			return changed;
 		}
 
-		const float knob = ImTrunc(h * 0.27f);
 		ImRect grab;
-		ImGui::PushStyleVar(ImGuiStyleVar_GrabMinSize, knob * 2.0f);
+		ImGui::PushStyleVar(ImGuiStyleVar_GrabMinSize, tiny ? em * 0.4f : knob * 2.0f);
 		const bool changed = ImGui::SliderBehavior(track, id, type, data, min, max, format, flags, &grab);
 		ImGui::PopStyleVar();
 		if (changed) {
@@ -466,61 +550,49 @@ namespace Auralis
 		const bool active = g.ActiveId == id;
 		const float span = ImMax(1.0f, track.GetWidth());
 		const float target = grab.Max.x > grab.Min.x ? ((grab.Min.x + grab.Max.x) * 0.5f - track.Min.x) / span : 0.0f;
-		const float knobX = track.Min.x + span * ImSaturate(Glide(id, target, active ? 50.0f : 22.0f));
-		const float lit = Glide(id + 1, hovered || active ? 1.0f : 0.0f, 18.0f);
-
-		const float midY = ImTrunc((frame.Min.y + frame.Max.y) * 0.5f);
-		const float half = ImMax(3.0f, ImTrunc(h * (tiny ? 0.36f : 0.19f)));
-		const ImVec2 t0(track.Min.x, midY - half), t1(track.Max.x, midY + half);
-		const float round = ImMin(half, 4.0f);
-		dl->AddRectFilled(t0, t1, ImGui::GetColorU32(ImGuiCol_FrameBg), round);
-		const ImVec4 a = Accent();
-		dl->AddRectFilled(t0, ImVec2(ImMin(t0.x + round * 2.0f, knobX), t1.y), U32(ImVec4(a.x * 0.26f, a.y * 0.26f, a.z * 0.28f, 1.0f)), round, ImDrawFlags_RoundCornersLeft);
-		if (knobX > t0.x + round) {
-			const ImU32 dark = U32(ImVec4(a.x * 0.26f, a.y * 0.26f, a.z * 0.28f, 1.0f)), bright = U32(Mix(a, ImVec4(1, 1, 1, 1), lit * 0.2f));
-			dl->AddRectFilledMultiColor(ImVec2(t0.x + round, t0.y), ImVec2(knobX, t1.y), dark, bright, bright, dark);
-		}
-		dl->AddRect(t0, t1, U32(Accent(0.22f + lit * 0.3f)), round);
+		const float part = ImSaturate(Glide(id, target, active ? 50.0f : 22.0f));
+		const float knobX = track.Min.x + span * part;
+		const float lit = Glide(id + 1, active || (hovered && overTrack) ? 1.0f : 0.0f, 18.0f);
+		const float midY = tiny ? frame.Max.y - em * 0.15f : (frame.Min.y + frame.Max.y) * 0.5f;
+		Beam(dl, track.Min.x, track.Max.x, knobX, midY, lit);
 		if (marker)
-			dl->AddRectFilled(t0, ImVec2(t0.x + ImMax(2.0f, round * 0.8f), t1.y), ImGui::GetColorU32(marker), round, ImDrawFlags_RoundCornersLeft);
+			dl->AddCircleFilled(ImVec2(track.Min.x + em * 0.2f, tiny ? frame.Min.y + h * 0.5f : midY), em * 0.18f, ImGui::GetColorU32(marker));
 		if (!tiny)
-			Ring(dl, ImVec2(knobX, midY), knob, active ? 1.0f : lit * 0.6f);
-		ImGui::RenderNavCursor(frame, id);
+			Sun(dl, ImVec2(knobX, ImTrunc(midY) + 0.5f), knob, part * IM_PI, active ? 1.0f : lit * 0.5f);
+		ImGui::RenderNavCursor(row.on ? total : frame, id);
 
-		const float shownW = ImGui::CalcTextSize(text, textEnd).x;
-		if (tiny)
+		if (row.on) {
+			const float shown = g.Font->CalcTextSizeA(big, FLT_MAX, 0.0f, text, textEnd).x;
+			const bool warm = hovered && overValue;
+			dl->AddText(g.Font, big, ImVec2(ImTrunc(frame.Max.x - shown), ImTrunc(pos.y + topLine - big * 1.02f)), U32(Mix(White(), Accent(), warm ? 0.6f : 0.0f)), text, textEnd);
+		} else if (tiny) {
 			ImGui::RenderTextClipped(frame.Min, frame.Max, text, textEnd, nullptr, ImVec2(0.5f, 0.5f));
-		else
-			ImGui::RenderTextClipped(ImVec2(ImMax(track.Max.x, frame.Max.x - shownW), frame.Min.y), frame.Max, text, textEnd, nullptr, ImVec2(1.0f, 0.5f));
+		} else {
+			const float shown = ImGui::CalcTextSize(text, textEnd).x;
+			ImGui::RenderTextClipped(ImVec2(ImMax(track.Max.x, frame.Max.x - shown), frame.Min.y), frame.Max, text, textEnd, nullptr, ImVec2(1.0f, 0.5f));
+		}
 		if (!row.on && labelSize.x > 0.0f)
 			ImGui::RenderText(ImVec2(frame.Max.x + style.ItemInnerSpacing.x, textY), label);
 		return changed;
 	}
 
-	void Pill(ImDrawList* dl, const ImVec2& p0, const ImVec2& p1, float on, float lit, bool words)
+	void Moon(ImDrawList* dl, const ImVec2& c, float r, float on, float lit)
 	{
-		const float ph = p1.y - p0.y, pillW = p1.x - p0.x;
-		dl->AddRectFilled(p0, p1, U32(Mix(ImVec4(0.03f, 0.035f, 0.045f, 0.95f), Accent(0.95f), 0.06f + on * 0.16f + lit * 0.05f)), ph * 0.5f);
-		dl->AddRect(p0, p1, U32(Accent(0.30f + on * 0.35f + lit * 0.25f)), ph * 0.5f, 0, 1.2f);
-		const float r = ph * 0.40f;
-		const float kx = p0.x + ph * 0.5f + (pillW - ph) * on;
-		const ImVec2 kc(kx, (p0.y + p1.y) * 0.5f);
-		const ImVec4 rest = Mix(ImVec4(0.28f, 0.30f, 0.33f, 1.0f), ImVec4(0.5f, 0.53f, 0.57f, 1.0f), lit);
-		if (on < 1.0f)
-			dl->AddCircleFilled(kc, r, U32(ImVec4(rest.x, rest.y, rest.z, 1.0f - on)));
-		if (on > 0.0f) {
-			for (int i = 3; i > 0; --i)
-				dl->AddCircleFilled(kc, r + r * 0.22f * i, U32(Accent(0.13f * on)));
-			dl->AddCircleFilled(kc, r, U32(White(on)));
-			dl->AddCircleFilled(kc, r * 0.70f, U32(Accent(on)));
+		for (int i = 3; i > 0 && on > 0.0f; --i)
+			dl->AddCircleFilled(c, r + r * 0.22f * i, U32(Accent((0.09f + lit * 0.04f) * on)));
+		dl->AddCircleFilled(c, r, U32(White()));
+		const float d = r * 1.6f * on;
+		const float dir = -0.44f;
+		const ImU32 dark = U32(ImVec4(0.039f, 0.055f, 0.078f, 1.0f));
+		if (d < 0.5f) {
+			dl->AddCircleFilled(c, r, dark);
+		} else {
+			const float half = std::acos(ImMin(1.0f, d / (2.0f * r)));
+			dl->PathArcTo(ImVec2(c.x + std::cos(dir) * d, c.y + std::sin(dir) * d), r, dir + IM_PI - half, dir + IM_PI + half);
+			dl->PathArcTo(c, r, dir - half, dir + half);
+			dl->PathFillConvex(dark);
 		}
-		if (words) {
-			const char* word = on > 0.5f ? "ON" : "OFF";
-			const float size = ImGui::GetFontSize() * 0.88f;
-			const ImVec2 ws = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0.0f, word);
-			const float room0 = on > 0.5f ? p0.x + ph * 0.3f : p0.x + ph, room1 = on > 0.5f ? p1.x - ph : p1.x - ph * 0.3f;
-			dl->AddText(ImGui::GetFont(), size, ImVec2(ImTrunc((room0 + room1 - ws.x) * 0.5f), ImTrunc((p0.y + p1.y - ws.y) * 0.5f)), on > 0.5f ? U32(White()) : ImGui::GetColorU32(ImGuiCol_TextDisabled), word);
-		}
+		dl->AddCircle(c, r + 1.0f, U32(Mix(White(0.45f + lit * 0.4f), Accent(), on)), 0, ImMax(1.2f, r * 0.12f));
 	}
 
 	bool Toggle(CheckboxFn real, const char* label, bool* value)
@@ -534,10 +606,10 @@ namespace Auralis
 
 		const ImGuiStyle& style = g.Style;
 		const ImGuiID id = window->GetID(label);
-		const float h = ImGui::GetFrameHeight();
-		const float wide = ImTrunc(g.FontSize * 4.4f);
+		const float h = ImMax(ImGui::GetFrameHeight(), ImTrunc(g.FontSize * 1.75f));
+		const float wide = ImTrunc(g.FontSize * 2.0f);
 		const Row row = PlanRow(window, id, label, wide);
-		const float pillW = row.on ? wide : ImTrunc(h * 1.75f);
+		const float pillW = row.on ? wide : ImTrunc(h * 1.05f);
 		const ImVec2 pos = window->DC.CursorPos;
 		const ImRect total(pos, ImVec2(pos.x + (row.on ? row.width : pillW + style.ItemInnerSpacing.x + labelW), pos.y + h));
 		ImGui::ItemSize(total, style.FramePadding.y);
@@ -556,19 +628,38 @@ namespace Auralis
 
 		const float on = Glide(id, *value ? 1.0f : 0.0f, 14.0f);
 		const float lit = Glide(id + 1, hovered ? 1.0f : 0.0f, 18.0f);
-		const float ph = ImTrunc(h * (row.on ? 0.92f : 0.74f));
-		const ImVec2 p0(row.on ? row.controlX : pos.x, ImTrunc(pos.y + (h - ph) * 0.5f));
-		const ImVec2 p1(p0.x + pillW, p0.y + ph);
-		Pill(window->DrawList, p0, p1, on, lit, row.on);
+		const float r = ImTrunc(row.on ? g.FontSize * 0.78f : h * 0.36f);
+		const ImVec2 c(row.on ? pos.x + row.width - ImTrunc(r * 1.35f) : pos.x + pillW * 0.5f, pos.y + h * 0.5f);
+		Moon(window->DrawList, c, r, on, lit);
 		ImGui::RenderNavCursor(total, id);
-		ImGui::RenderText(ImVec2(row.on ? pos.x : p1.x + style.ItemInnerSpacing.x, pos.y + style.FramePadding.y), label);
+		ImGui::RenderText(ImVec2(row.on ? pos.x : pos.x + pillW + style.ItemInnerSpacing.x, ImTrunc(pos.y + (h - g.FontSize) * 0.5f)), label);
 		return pressed;
+	}
+
+	void OfferSteps(const char* const* names, int count, int current)
+	{
+		g_stepNames = names;
+		g_steps = names && count > 1 && count <= 6 ? count : 0;
+		g_stepNow = current;
+		g_stepPick = -1;
+	}
+
+	bool FinishSteps(int* current, bool changed)
+	{
+		const int pick = std::exchange(g_stepPick, -1);
+		g_steps = 0;
+		if (pick < 0 || pick == *current)
+			return changed;
+		*current = pick;
+		ImGui::MarkItemEdited(ImGui::GetItemID());
+		return true;
 	}
 
 	bool BeginCombo(BeginComboFn real, const char* label, const char* preview, ImGuiComboFlags flags)
 	{
 		ImGuiContext& g = *ImGui::GetCurrentContext();
 		ImGuiWindow* window = ImGui::GetCurrentWindow();
+		const int steps = std::exchange(g_steps, 0);
 		if (window->SkipItems || (flags & (ImGuiComboFlags_NoPreview | ImGuiComboFlags_NoArrowButton | ImGuiComboFlags_WidthFitPreview | static_cast<ImGuiComboFlags>(ImGuiComboFlags_CustomPreview))))
 			return real(label, preview, flags);
 
@@ -593,28 +684,53 @@ namespace Auralis
 		if (!ImGui::ItemAdd(total, id, &bb))
 			return false;
 
+		const float em = g.FontSize, gap = em * 0.95f, dotR = em * 0.25f;
+		const float dotsW = steps * gap;
+		float nameW = preview ? ImGui::CalcTextSize(preview, nullptr, true).x : 0.0f;
+		for (int i = 0; i < steps; ++i)
+			nameW = ImMax(nameW, ImGui::CalcTextSize(g_stepNames[i], nullptr, true).x);
+		const float chevron = em * 1.1f;
+		const bool dots = steps > 0 && dotsW + nameW + chevron + em * 0.6f <= bb.GetWidth();
+		const float nameX = ImMax(bb.Min.x + (row.on ? 0.0f : style.FramePadding.x), bb.Max.x - chevron - nameW);
+		const float dotsX = nameX - dotsW - em * 0.35f;
+
 		bool hovered = false, held = false;
 		const bool pressed = ImGui::ButtonBehavior(bb, id, &hovered, &held);
+		const int over = dots && hovered && g.IO.MousePos.x >= dotsX && g.IO.MousePos.x < dotsX + dotsW ? ImClamp(static_cast<int>((g.IO.MousePos.x - dotsX) / gap), 0, steps - 1) : -1;
+		if (over >= 0)
+			preview = g_stepNames[over];
 		const ImGuiID popup = ImHashStr("##ComboPopup", 0, id);
 		bool open = ImGui::IsPopupOpen(popup, ImGuiPopupFlags_None);
 		if (pressed && !open) {
-			ImGui::OpenPopupEx(popup, ImGuiPopupFlags_None);
-			open = true;
+			if (over >= 0) {
+				g_stepPick = over;
+			} else {
+				ImGui::OpenPopupEx(popup, ImGuiPopupFlags_None);
+				open = true;
+			}
 		}
 
 		const float lit = Glide(id, hovered || open ? 1.0f : 0.0f, 18.0f);
 		ImDrawList* dl = window->DrawList;
-		dl->AddRectFilledMultiColor(bb.Min, bb.Max, U32(Accent(0.02f + lit * 0.03f)), U32(Accent(0.10f + lit * 0.12f)), U32(Accent(0.10f + lit * 0.12f)), U32(Accent(0.02f + lit * 0.03f)));
-		FadeLine(dl, bb.Min.x, bb.Max.x, bb.Max.y - 1.0f, 1.0f, U32(Accent(0.08f + lit * 0.2f)), U32(Accent(0.45f + lit * 0.5f)));
-		const float s = h * 0.15f;
-		const ImVec2 c(bb.Max.x - h * 0.5f, (bb.Min.y + bb.Max.y) * 0.5f);
-		dl->AddTriangleFilled(ImVec2(c.x - s * 1.3f, c.y - s * 0.7f), ImVec2(c.x + s * 1.3f, c.y - s * 0.7f), ImVec2(c.x, c.y + s * 0.9f), U32(Mix(Accent(), White(), lit)));
-		ImGui::RenderNavCursor(bb, id);
-		if (preview) {
-			const ImVec2 t0(bb.Min.x + style.FramePadding.x, bb.Min.y + style.FramePadding.y), t1(bb.Max.x - h, bb.Max.y);
-			const bool fits = ImGui::CalcTextSize(preview, nullptr, true).x <= t1.x - t0.x;
-			ImGui::RenderTextClipped(t0, t1, preview, nullptr, nullptr, ImVec2(fits ? 1.0f : 0.0f, 0.0f));
+		const float midY = ImTrunc((bb.Min.y + bb.Max.y) * 0.5f);
+		if (dots) {
+			for (int i = 0; i < steps; ++i) {
+				const ImVec2 c(dotsX + gap * (i + 0.5f), midY);
+				if (i == g_stepNow) {
+					dl->AddCircleFilled(c, dotR * 1.9f, U32(Accent(0.22f)));
+					dl->AddCircleFilled(c, dotR * 1.1f, U32(White()));
+				} else {
+					dl->AddCircle(c, dotR, U32(Mix(Accent(0.8f), White(), i == over ? 1.0f : 0.0f)), 0, 1.2f);
+				}
+			}
 		}
+		FadeLine(dl, dots ? nameX : ImMin(nameX, bb.Min.x + bb.GetWidth() * (row.on ? 0.5f : 0.0f)), bb.Max.x, bb.Max.y - 2.0f, 1.0f, U32(Accent(0.05f + lit * 0.3f)), U32(Accent(0.35f + lit * 0.6f)));
+		const float s = em * 0.2f;
+		const ImVec2 v[3] = { ImVec2(bb.Max.x - em * 0.55f - s * 1.4f, midY - s * 0.6f), ImVec2(bb.Max.x - em * 0.55f, midY + s * 0.8f), ImVec2(bb.Max.x - em * 0.55f + s * 1.4f, midY - s * 0.6f) };
+		dl->AddPolyline(v, 3, U32(Mix(Accent(), White(), lit)), 0, ImMax(1.2f, em * 0.08f));
+		ImGui::RenderNavCursor(bb, id);
+		if (preview)
+			ImGui::RenderTextClipped(ImVec2(nameX, bb.Min.y + style.FramePadding.y), ImVec2(bb.Max.x - chevron, bb.Max.y), preview, nullptr, nullptr);
 		if (labelW > 0.0f)
 			ImGui::RenderText(ImVec2(row.on ? pos.x : bb.Max.x + style.ItemInnerSpacing.x, pos.y + style.FramePadding.y), label);
 		if (!open)
@@ -630,25 +746,22 @@ namespace Auralis
 		if (window->SkipItems)
 			return;
 		const float em = g.FontSize;
-		const float size = em * 1.06f;
 		const ImVec2 pos = window->DC.CursorPos;
 		const float right = window->WorkRect.Max.x;
-		float track = em * 0.15f;
-		float w = SpacedText(nullptr, g.Font, size, pos, 0, label, track);
+		const float w = ImGui::CalcTextSize(label, nullptr, true).x;
 		if (w <= 0.0f || g.CurrentTable) {
 			real(label);
 			return;
 		}
-		if (pos.x + w > right)
-			w = SpacedText(nullptr, g.Font, size, pos, 0, label, track = 0.0f);
-		const float h = ImTrunc(size * 1.9f);
+		const float h = ImTrunc(em * 2.1f), lead = em * 1.1f;
 		const ImRect bb(pos, ImVec2(ImMax(right, pos.x + 1.0f), pos.y + h));
-		ImGui::ItemSize(ImVec2(w, h), (h - size) * 0.5f);
+		ImGui::ItemSize(ImVec2(lead + w, h), (h - em) * 0.5f);
 		if (!ImGui::ItemAdd(bb, 0))
 			return;
-		window->DC.CursorPosPrevLine.x = pos.x + w;
-		const float y = ImTrunc(pos.y + (h - size) * 0.62f);
-		SpacedText(window->DrawList, g.Font, size, ImVec2(pos.x, y), U32(White()), label, track);
-		FadeLine(window->DrawList, pos.x + w + em * 0.9f, right, ImTrunc(y + size * 0.52f), 1.0f, U32(Accent(0.75f)), U32(Accent(0.0f)));
+		window->DC.CursorPosPrevLine.x = pos.x + lead + w;
+		const float y = ImTrunc(pos.y + (h - em) * 0.62f), mid = ImTrunc(y + em * 0.54f);
+		window->DrawList->AddCircle(ImVec2(pos.x + em * 0.36f, mid), em * 0.27f, U32(Accent()), 0, ImMax(1.2f, em * 0.08f));
+		window->DrawList->AddText(ImVec2(pos.x + lead, y), U32(Mix(Accent(), White(), 0.45f)), label, ImGui::FindRenderedTextEnd(label));
+		FadeLine(window->DrawList, pos.x + lead + w + em * 0.8f, right, mid, 1.0f, U32(Accent(0.45f)), U32(Accent(0.0f)));
 	}
 }

@@ -1,21 +1,19 @@
 #pragma once
 
-/**
- * @brief Renders the menu chrome: the command bar above the page and the status bar below it.
- *
- * The header carries no imagery beyond the logo. When the window is docked the title bar
- * already names the window, so only the commands are drawn.
- */
+#include "Menu/AuralisSkin.h"
+
+/** @brief Draws what sits around the page: the veil, the sun, the close button, and the actions and status under the page. */
 class MenuHeaderRenderer
 {
 public:
 	/**
-	 * @brief Renders the menu header area.
+	 * @brief Draws the backdrop and returns where the orbit, the list and the page go this frame.
 	 *
-	 * @param isDocked True if the menu window is docked into a tab bar.
+	 * @param wide True for built-in pages, which use more of the screen than a feature's page.
+	 * @param group The picked orbit group; the sun turns with it.
 	 */
-	static void RenderHeader(bool isDocked);
-
-	static float GetStatusBarHeight();
+	static Auralis::Shell RenderFrame(bool wide, int group);
 	static void RenderStatusBar();
+	/** @brief Draws the small bar the menu shrinks to. */
+	static void RenderMinimized();
 };

@@ -1,0 +1,25 @@
+{
+    "_feature": "PostProcessing",
+    "_metadata": {
+        "description": "PostProcessing scene settings overwrite (Time of Day - Sunrise)"
+    },
+    "Color Grading and Tone Mapping": {
+        "settings": {
+            "inOutGamma": {
+                "w": 1.7660000324249268,
+                "z": 1.1039999723434448
+            },
+            "oklchSaturation": {
+                "x": 1.3960000276565552,
+                "y": 0.5559999942779541
+            },
+            "oklchColorMixer": {
+                "2": {
+                    "x": 0.10599999874830246,
+                    "y": 0.609000027179718,
+                    "z": -0.367000013589859
+                }
+            }
+        }
+    }
+}

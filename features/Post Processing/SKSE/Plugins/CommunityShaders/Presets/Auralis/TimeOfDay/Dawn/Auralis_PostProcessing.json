@@ -1,0 +1,24 @@
+{
+    "_feature": "PostProcessing",
+    "_metadata": {
+        "description": "PostProcessing scene settings overwrite (Time of Day - Dawn)"
+    },
+    "Color Grading and Tone Mapping": {
+        "settings": {
+            "inOutGamma": {
+                "w": 1.6519999504089355,
+                "z": 0.9200000166893005
+            },
+            "oklchSaturation": {
+                "x": 1.187999963760376,
+                "y": 0.7319999933242798
+            },
+            "oklchColorMixer": {
+                "2": {
+                    "x": 0.2290000021457672,
+                    "y": 0.7049999833106995
+                }
+            }
+        }
+    }
+}

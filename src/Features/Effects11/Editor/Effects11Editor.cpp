@@ -611,7 +611,7 @@ void Effects11Editor::DrawToolbar()
 		Util::AddTooltip(tip.c_str());
 	}
 
-	const char* csEditorLabel = T(TKEY("open_cs_editor"), "Open CS Editor");
+	const char* csEditorLabel = T(TKEY("open_cs_editor"), "Open Auralis Editor");
 	const char* overlayLabel = showOverlayPanel ? T(TKEY("hide_overlays"), "Hide Overlays") : T(TKEY("show_overlays"), "Show Overlays");
 	const char* panelLabel = showShaderPanel ? T(TKEY("hide_shader_panel"), "Hide Shader Parameters") : T(TKEY("show_shader_panel"), "Show Shader Parameters");
 	const auto& style = ImGui::GetStyle();
@@ -628,7 +628,7 @@ void Effects11Editor::DrawToolbar()
 		if (ImGui::Button(std::format("{}###csEditor", csEditorLabel).c_str()))
 			OpenCSEditor();
 	}
-	Util::AddTooltip(T(TKEY("open_cs_editor_tip"), "Switch to the CS Editor to change weather and time of day.\nThis editor comes back when you close it."), ImGuiHoveredFlags_AllowWhenDisabled);
+	Util::AddTooltip(T(TKEY("open_cs_editor_tip"), "Switch to the Auralis Editor to change weather and time of day.\nThis editor comes back when you close it."), ImGuiHoveredFlags_AllowWhenDisabled);
 	ImGui::SameLine();
 	if (Util::Button(std::format("{}###overlayPanel", overlayLabel).c_str()))
 		showOverlayPanel = !showOverlayPanel;
@@ -983,7 +983,7 @@ void Effects11Editor::DrawCategory(const std::string& a_category, const char* a_
 			globals::menu->MarkUnsavedChanges();
 		Util::AddTooltip(T(TKEY("rain_visibility_tip"),
 			"Exaggerates how much each drop differs from the scene behind it, so rain stands out more. 1 = physically based.\n"
-			"Saved with Community Shaders' Save Settings, not with the preset."));
+			"Saved with Auralis Save Settings, not with the preset."));
 	}
 
 	if (a_category == "ENVIRONMENT") {
@@ -992,7 +992,7 @@ void Effects11Editor::DrawCategory(const std::string& a_category, const char* a_
 		Util::AddTooltip(T(TKEY("pbr_color_pow_tip"),
 			"How much of the preset's ColorPow reaches the reflection colour of metallic PBR materials. 0 = metals keep their authored colours, 1 = same as every other material.\n"
 			"Other PBR materials always follow the preset's ColorPow.\n"
-			"Saved with Community Shaders' Save Settings, not with the preset."));
+			"Saved with Auralis Save Settings, not with the preset."));
 	}
 
 	if (isParticle)
@@ -1046,11 +1046,11 @@ void Effects11Editor::DrawCategoryWeatherToggle(const std::string& a_category)
 
 void Effects11Editor::DrawParticleOwnershipToggle()
 {
-	if (ImGui::Checkbox(T(TKEY("cs_particles"), "Let Community Shaders handle particles"), &globals::features::effects11.settings.IgnorePresetParticles))
+	if (ImGui::Checkbox(T(TKEY("cs_particles"), "Let Auralis handle particles"), &globals::features::effects11.settings.IgnorePresetParticles))
 		globals::menu->MarkUnsavedChanges();
 	Util::AddTooltip(T(TKEY("cs_particles_tip"),
 		"Lights smoke, mist and waterfalls with the weather's own Effect Lighting colour, scaled to follow the preset's direct and ambient lighting intensities, instead of the preset's [PARTICLE] values.\n"
-		"Saved with Community Shaders' Save Settings, not with the preset."));
+		"Saved with Auralis Save Settings, not with the preset."));
 }
 
 void Effects11Editor::DrawWeatherFileList()

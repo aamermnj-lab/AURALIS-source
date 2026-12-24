@@ -40,6 +40,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 namespace
 {
 	constexpr std::string_view kAuroraModelPrefix = "Sky\\SkyrimAurora";
+	/// Dragons Change Weather brings its own aurora meshes, one per colour.
+	constexpr std::string_view kDragonAuroraPrefix = "Sky\\DCWaurora";
 
 	struct AuroraPalette
 	{
@@ -47,10 +49,11 @@ namespace
 		float3 high;
 	};
 
-	const AuroraPalette kAuroraDefault{ { 0.35f, 1.0f, 0.67f }, { 0.76f, 0.46f, 0.98f } };
-	const AuroraPalette kAuroraGreenBlue{ { 0.35f, 1.0f, 0.76f }, { 0.35f, 0.62f, 1.0f } };
-	const AuroraPalette kAuroraBlueViolet{ { 0.46f, 0.70f, 1.0f }, { 0.85f, 0.42f, 1.0f } };
-	const AuroraPalette kAuroraRedYellow{ { 1.0f, 0.86f, 0.46f }, { 1.0f, 0.38f, 0.50f } };
+	// Diablo edit: soft pastels, pink into lavender for every aurora
+	const AuroraPalette kAuroraDefault{ { 1.0f, 0.71f, 0.85f }, { 0.76f, 0.68f, 1.0f } };
+	const AuroraPalette kAuroraGreenBlue{ { 0.84f, 0.72f, 1.0f }, { 0.68f, 0.76f, 1.0f } };
+	const AuroraPalette kAuroraBlueViolet{ { 0.74f, 0.70f, 1.0f }, { 0.93f, 0.70f, 0.98f } };
+	const AuroraPalette kAuroraRedYellow{ { 1.0f, 0.75f, 0.80f }, { 0.88f, 0.69f, 0.97f } };
 
 	// The glow a full aurora adds to the directional light at the default setting, as a share of the moonlight it joins.
 	// A thin or absent moon still counts as a quarter of this weather's full moon, so the glow never vanishes or takes over.
@@ -72,7 +75,8 @@ namespace
 		if (!a_weather)
 			return false;
 		const char* model = const_cast<RE::TESWeather*>(a_weather)->aurora.GetModel();
-		return model && _strnicmp(model, kAuroraModelPrefix.data(), kAuroraModelPrefix.size()) == 0;
+		return model && (_strnicmp(model, kAuroraModelPrefix.data(), kAuroraModelPrefix.size()) == 0 ||
+							_strnicmp(model, kDragonAuroraPrefix.data(), kDragonAuroraPrefix.size()) == 0);
 	}
 
 	bool SameAurora(const RE::TESWeather* a_first, const RE::TESWeather* a_second)
@@ -82,7 +86,18 @@ namespace
 
 	const AuroraPalette& GetModelPalette(const RE::TESWeather* a_weather)
 	{
-		const char* variant = const_cast<RE::TESWeather*>(a_weather)->aurora.GetModel() + kAuroraModelPrefix.size();
+		const char* model = const_cast<RE::TESWeather*>(a_weather)->aurora.GetModel();
+		if (_strnicmp(model, kDragonAuroraPrefix.data(), kDragonAuroraPrefix.size()) == 0) {
+			const char* dragon = model + kDragonAuroraPrefix.size();
+			if (_strnicmp(dragon, "Red", 3) == 0 || _strnicmp(dragon, "Gold", 4) == 0)
+				return kAuroraRedYellow;
+			if (_strnicmp(dragon, "Silver", 6) == 0)
+				return kAuroraGreenBlue;
+			if (_strnicmp(dragon, "Purple", 6) == 0)
+				return kAuroraBlueViolet;
+			return kAuroraDefault;
+		}
+		const char* variant = model + kAuroraModelPrefix.size();
 		if (_strnicmp(variant, "GB", 2) == 0)
 			return kAuroraGreenBlue;
 		if (_strnicmp(variant, "BV", 2) == 0)
@@ -789,14 +804,14 @@ void ProceduralNightSky::DrawSettings()
 		const char* auroraPaletteNames[] = {
 			T(TKEY("aurora_palette_auto"), "From Weather"),
 			T(TKEY("aurora_palette_nightly"), "Vary Nightly"),
-			T(TKEY("aurora_palette_green"), "Green and Violet"),
-			T(TKEY("aurora_palette_green_blue"), "Green and Blue"),
-			T(TKEY("aurora_palette_blue_violet"), "Blue and Violet"),
-			T(TKEY("aurora_palette_red_yellow"), "Red and Yellow")
+			T(TKEY("aurora_palette_green"), "Pink and Lavender"),
+			T(TKEY("aurora_palette_green_blue"), "Lilac and Periwinkle"),
+			T(TKEY("aurora_palette_blue_violet"), "Violet and Orchid"),
+			T(TKEY("aurora_palette_red_yellow"), "Rose and Mauve")
 		};
 		ImGui::Combo(T(TKEY("aurora_palette"), "Aurora Colors"), &settings.auroraPalette, auroraPaletteNames, IM_ARRAYSIZE(auroraPaletteNames));
 		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::TextWrapped("%s", T(TKEY("aurora_palette_tooltip"), "From Weather follows the weather's aurora mesh; vanilla weathers only use green. Vary Nightly picks a palette for each night, mostly green."));
+			ImGui::TextWrapped("%s", T(TKEY("aurora_palette_tooltip"), "From Weather follows the weather's own aurora; vanilla weathers use pink and lavender. Vary Nightly picks a palette for each night."));
 		ImGui::TreePop();
 	}
 }

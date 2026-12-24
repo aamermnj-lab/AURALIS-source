@@ -29,6 +29,7 @@
 #include "Menu.h"
 #include "Menu/AdvancedSettingsRenderer.h"
 #include "Menu/AuralisArt.h"
+#include "Menu/MenuHeaderRenderer.h"
 #include "Menu/Icons/helpers/IconFonts.h"
 #include "Menu/MenuIcons.h"
 #include "Menu/PresetsPageRenderer.h"
@@ -44,13 +45,75 @@
 
 namespace
 {
-	bool IsCoreMenu(std::string_view menuId)
+	enum Orbit
 	{
-		return menuId == MenuPageIds::kHome || menuId == MenuPageIds::kPresets || menuId == MenuPageIds::kGeneral ||
-		       menuId == MenuPageIds::kAdvanced || menuId == MenuPageIds::kCSEditor;
+		kAuralis,
+		kLight,
+		kShadow,
+		kSky,
+		kWater,
+		kLand,
+		kSurface,
+		kPeople,
+		kImage,
+		kOrbitCount
+	};
+
+	constexpr std::pair<std::string_view, int> kPlaces[] = {
+		{ "LinearLighting", kLight }, { "Skylighting", kLight }, { "LightLimitFix", kLight }, { "LightBleedFix", kLight }, { "ImageBasedLighting", kLight }, { "InteriorSun", kLight },
+		{ "VolumetricLighting", kLight }, { "RadianceCascades", kLight }, { "RadianceReflections", kLight }, { "ColoredFires", kLight },
+		{ "ShadowBudget", kShadow }, { "ScreenSpaceShadows", kShadow }, { "VolumetricShadows", kShadow }, { "TerrainShadows", kShadow }, { "CloudShadows", kShadow }, { "CapsuleShadows", kShadow },
+		{ "PhysicalSky", kSky }, { "ViewAtmosphere", kSky }, { "SkySync", kSky }, { "ProceduralNightSky", kSky }, { "ExponentialHeightFog", kSky }, { "ProceduralLightning", kSky },
+		{ "Rainbows", kSky }, { "HeatHaze", kSky }, { "Wind", kSky },
+		{ "BloodyWater", kWater }, { "WaterCustomization", kWater }, { "WaterEffects", kWater }, { "UnifiedWater", kWater }, { "WetnessEffects", kWater }, { "RainRefraction", kWater }, { "HorizonFix", kWater },
+		{ "GrassLighting", kLand }, { "GrassCollision", kLand }, { "GrassOptimizations", kLand }, { "TreeWind", kLand }, { "TerrainBlending", kLand }, { "TerrainVariation", kLand }, { "TerrainHelper", kLand },
+		{ "SnowCover", kLand }, { "SnowDeformation", kLand }, { "LODBlending", kLand }, { "LandscapeSeams", kLand }, { "ParticleSim", kLand },
+		{ "TruePBR", kSurface }, { "ExtendedMaterials", kSurface }, { "DetailMaps", kSurface }, { "DynamicCubemaps", kSurface }, { "ExtendedTranslucency", kSurface }, { "VanillaFresnel", kSurface },
+		{ "Skin", kPeople }, { "SubsurfaceScattering", kPeople }, { "HairSpecular", kPeople }, { "HairBacklighting", kPeople }, { "EyeShading", kPeople }, { "FurShells", kPeople },
+		{ "PostProcessing", kImage }, { "CameraFX", kImage }, { "Upscaling", kImage }, { "HDRDisplay", kImage }, { "NightEye", kImage }, { "Effects11", kImage }, { "ReverseZ", kImage }, { "HiZOcclusion", kImage }
+	};
+
+	std::pair<int, int> FindPlace(Feature* feat)
+	{
+		const auto name = feat->GetShortName();
+		for (int i = 0; i < static_cast<int>(std::size(kPlaces)); ++i) {
+			if (kPlaces[i].first == name)
+				return { kPlaces[i].second, i };
+		}
+		const auto category = feat->GetCategory();
+		const int last = static_cast<int>(std::size(kPlaces));
+		if (category == FeatureCategories::kLighting)
+			return { kLight, last };
+		if (category == FeatureCategories::kShadows)
+			return { kShadow, last };
+		if (category == FeatureCategories::kSkyAndWeather)
+			return { kSky, last };
+		if (category == FeatureCategories::kWater)
+			return { kWater, last };
+		if (category == FeatureCategories::kLandscapeAndTextures || category == FeatureCategories::kGrassAndFoliage)
+			return { kLand, last };
+		if (category == FeatureCategories::kMaterials)
+			return { kSurface, last };
+		if (category == FeatureCategories::kCharacters)
+			return { kPeople, last };
+		return { kImage, last };
 	}
 
-	constexpr std::string_view kNoSettingsSectionKey = FeatureListSections::kNoSettings;
+	std::pair<int, int> PlaceOf(Feature* feat)
+	{
+		static std::unordered_map<Feature*, std::pair<int, int>> places;
+		const auto it = places.find(feat);
+		return it != places.end() ? it->second : places.emplace(feat, FindPlace(feat)).first->second;
+	}
+
+	std::array<const char*, kOrbitCount> OrbitNames()
+	{
+		return { "Auralis", T("menu.orbit.light", "Light"), T("menu.orbit.shadow", "Shadow"), T("menu.orbit.sky", "Sky"), T("menu.orbit.water", "Water"),
+			T("menu.orbit.land", "Land"), T("menu.orbit.surface", "Surface"), T("menu.orbit.people", "People"), T("menu.orbit.image", "Image") };
+	}
+
+	int g_orbit = kAuralis;
+	std::string g_orbitKey;
 
 	// Diablo edit: AURALIS home page, names come from the git history
 	constexpr const char* kThanksNames[] = {
@@ -113,9 +176,6 @@ namespace
 			"My own build of Community Shaders. I went through every CS fork out there, kept only the good stuff, "
 			"and put it together with my own settings and post processing edits.");
 		const char* thanksTitle = T("menu.home.auralis_thanks_title", "Thank you");
-		const char* thanks = T("menu.home.auralis_thanks",
-			"Huge thanks to everyone involved in this fork. The Community Shaders team and all its contributors, Jiaye, "
-			"and the Bottled Shaders team. None of this exists without your work.");
 		const char* more = T("menu.home.auralis_thanks_more", "And everyone who sent translations, bug reports and ideas.");
 
 		const ImVec2 avail = ImGui::GetContentRegionAvail();
@@ -153,8 +213,6 @@ namespace
 				Auralis::FadeLine(dl, centerX + w * 0.5f + base, centerX + wrap * 0.5f, lineY, 1.0f, line, fade);
 			}
 			y += base * 1.7f;
-			DrawCenteredWrapped(dl, font, base, centerX, y, wrap, thanks, white);
-			y += base * 0.6f;
 			DrawThanksNames(dl, font, base * 0.8f, centerX, y, std::min(avail.x * 0.96f, base * 54.0f), dim, line);
 			y += base * 0.2f;
 			DrawCenteredWrapped(dl, font, base * 0.9f, centerX, y, wrap, more, white);
@@ -165,18 +223,6 @@ namespace
 		layout(list, origin.y + std::max(0.0f, (avail.y - total) * 0.45f));
 		ImGui::Dummy(ImVec2(avail.x, total));
 	}
-	constexpr std::string_view kPinnedSectionKey = FeatureListSections::kPinned;
-
-	void ExpandSectionOf(const std::string& shortName, std::map<std::string, bool>& categoryExpansionStates)
-	{
-		for (Feature* feat : Feature::GetFeatureList()) {
-			if (feat->GetShortName() == shortName) {
-				categoryExpansionStates[std::string(feat->HasSettings() ? feat->GetCategory() : kNoSettingsSectionKey)] = true;
-				return;
-			}
-		}
-	}
-
 	/**
 	 * @brief Clears a feature's edits through the menu's undo hook, so it shows what defaults and Baseline packs set.
 	 * The scene layer's cached apply document takes the restored values too, or the next scene apply would replay the old ones.
@@ -197,18 +243,6 @@ namespace
 		globals::menu->MarkFeatureEdited(feat);
 	}
 
-	/// State of the auto-hide navigation (Menu::Settings::AutoHideFeatureList): whether it is meant to be shown,
-	/// how far it has slid in, and the timers that keep it from flickering.
-	struct AutoHideDrawer
-	{
-		bool open = false;
-		float progress = 0.0f;     ///< 0 = hidden, 1 = fully shown
-		double hoverSince = -1.0;  ///< When the cursor reached the edge zone; -1 while it is not there
-		double leaveSince = -1.0;  ///< When the cursor left the shown list; -1 while it is there
-		bool keepOpen = false;     ///< Last frame, something in the list was active or a popup was open
-	};
-	AutoHideDrawer g_drawer;
-
 	const FeatureListRenderer::Hooks* g_activeHooks = nullptr;
 
 	/** @brief The feature list's sort modes as menu items. */
@@ -225,29 +259,9 @@ namespace
 	/// Set when a shortcut moved the selection, so the list scrolls the newly selected row into view.
 	bool g_scrollToSelection = false;
 
-	/// Where the category headers' labels start, measured in the heading font each frame the list draws.
-	float g_headerLabelInset = 0.0f;
-
 	/**
-	 * @brief Left inset of a list row's text. Rows line up with the category labels above them, so the
-	 * disclosure triangles alone sit in the gutter and the groups read as groups; never less than the
-	 * room the selected row's accent bar needs.
-	 */
-	float ListRowTextInset()
-	{
-		return std::max({ g_headerLabelInset, ImGui::GetStyle().FramePadding.x, ThemeManager::Constants::ANIM_SELECTED_BAR_WIDTH * Util::GetUIScale() });
-	}
-
-	/** @brief Room above a section heading so the groups of a long list read apart. Skipped above the list's first row. */
-	void AddSectionGap()
-	{
-		if (ImGui::GetCursorPosY() > ImGui::GetCursorStartPos().y)
-			ImGui::SetCursorPosY(ImGui::GetCursorPosY() + ThemeManager::Constants::FEATURE_LIST_SECTION_GAP * Util::GetUIScale());
-	}
-
-	/**
-	 * @brief Moves the selection to the nearest feature entry in a direction, skipping category headers,
-	 * labels and built-in pages. Nothing changes when there is no feature that way.
+	 * @brief Moves the selection to the nearest feature entry in a direction, skipping
+	 * built-in pages and pinned copies. Nothing changes when there is no feature that way.
 	 * @param direction -1 for the previous feature, +1 for the next.
 	 * @return True when the selection moved.
 	 */
@@ -307,7 +321,7 @@ namespace
 		{
 			MenuFonts::FontRoleGuard guard(Menu::FontRole::Title);
 			const float size = ImGui::GetFontSize() * titleScale;
-			titleSize.x = Auralis::SpacedText(ImGui::GetWindowDrawList(), ImGui::GetFont(), size, startPos, ImGui::GetColorU32(ImGuiCol_Text), title.c_str(), size * 0.12f);
+			ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(), size, startPos, ImGui::GetColorU32(ImGuiCol_Text), title.c_str());
 			ImGui::Dummy(titleSize);
 		}
 
@@ -388,7 +402,7 @@ namespace
 		return "B:" + std::string(pageId);
 	}
 
-	/** @brief Stable identity for a menu entry; empty for headers and labels, which are not selectable. */
+	/** @brief Stable identity for a menu entry. */
 	std::string EntryKey(const FeatureListRenderer::MenuFuncInfo& entry)
 	{
 		if (const auto* menu = std::get_if<FeatureListRenderer::BuiltInMenu>(&entry))
@@ -398,95 +412,6 @@ namespace
 		if (const auto* pinned = std::get_if<FeatureListRenderer::PinnedFeature>(&entry))
 			return FeatureEntryKey(pinned->feature->GetShortName());
 		return {};
-	}
-
-	std::string DescribeLocation(const FeatureListRenderer::MenuFuncInfo& entry)
-	{
-		Feature* feat = nullptr;
-		if (const auto* menu = std::get_if<FeatureListRenderer::BuiltInMenu>(&entry))
-			return menu->name;
-		if (const auto* listed = std::get_if<Feature*>(&entry))
-			feat = *listed;
-		else if (const auto* pinned = std::get_if<FeatureListRenderer::PinnedFeature>(&entry))
-			feat = pinned->feature;
-		if (!feat)
-			return {};
-		return std::format("{} / {}", Feature::TranslateCategory(feat->GetCategory()), feat->GetDisplayName());
-	}
-
-	ImGuiSelectableFlags NavigationSelectableFlags(bool selectOnNav)
-	{
-		return ImGuiSelectableFlags_SpanAllColumns | (selectOnNav ? ImGuiSelectableFlags_SelectOnNav : ImGuiSelectableFlags_None);
-	}
-
-	constexpr std::array kNavPillOrder = { MenuPageIds::kHome, MenuPageIds::kPresets, MenuPageIds::kCSEditor, MenuPageIds::kGeneral, MenuPageIds::kAdvanced };
-
-	const char* NavPillGlyph(std::string_view id)
-	{
-		if (id == MenuPageIds::kHome)
-			return MenuIcons::kHome;
-		if (id == MenuPageIds::kPresets)
-			return MenuIcons::kPresets;
-		if (id == MenuPageIds::kCSEditor)
-			return MenuIcons::kCSEditor;
-		if (id == MenuPageIds::kAdvanced)
-			return MenuIcons::kAdvanced;
-		return MenuIcons::kSettings;
-	}
-
-	/** @brief One page row at the top of the sidebar, icon and label with the glowing bar while its page is open. */
-	bool DrawNavRow(const FeatureListRenderer::BuiltInMenu& menu, bool selected, bool dimmed)
-	{
-		const float em = ImGui::GetFontSize();
-		const float lineHeight = ImGui::GetTextLineHeight();
-		const float height = ImTrunc(lineHeight * 1.9f);
-		ImGui::PushID(menu.id.data(), menu.id.data() + menu.id.size());
-		const bool clicked = ImGui::InvisibleButton("##NavPill", ImVec2(std::max(1.0f, ImGui::GetContentRegionAvail().x), height));
-		const bool hovered = ImGui::IsItemHovered();
-		if (hovered && !dimmed)
-			ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-
-		auto* drawList = ImGui::GetWindowDrawList();
-		const ImVec2 min = ImGui::GetItemRectMin();
-		const ImVec2 max = ImGui::GetItemRectMax();
-		const auto blend = Util::Anim::ItemBlend(ImGui::GetItemID(), hovered && !dimmed, ImGui::IsItemActive(), selected);
-		Auralis::RowGlow(drawList, min, max, blend.hover, blend.selected, blend.press);
-		ImGui::RenderNavCursor(ImRect(min, max), ImGui::GetItemID());
-
-		ImVec4 color = ImGui::GetStyleColorVec4(dimmed ? ImGuiCol_TextDisabled : ImGuiCol_Text);
-		color.w *= selected || hovered ? 1.0f : 0.85f;
-		const ImU32 ink = ImGui::GetColorU32(color);
-		Icons::DrawCenteredGlyph(drawList, ImVec2(min.x + em * 0.9f, min.y), ImVec2(lineHeight, height), em * 1.1f, Icons::TI(NavPillGlyph(menu.id)), ink);
-		drawList->AddText(ImVec2(min.x + em * 1.7f + lineHeight, ImTrunc(min.y + height * 0.5f - Util::GetTextInkCenterY())), ink, menu.name.c_str());
-		ImGui::PopID();
-		return clicked;
-	}
-
-	/** @brief Fills a feature row that holds edits with a tint that ramps in from the left and fades out to the right. */
-	void DrawEditedRowFill(ImDrawList* drawList, const ImVec2& min, const ImVec2& max, const ImVec4& color)
-	{
-		using Constants = ThemeManager::Constants;
-		const float fade = std::min(ImGui::GetTextLineHeight(), (max.x - min.x) * Constants::FEATURE_ROW_EDIT_FADE_LIMIT);
-		const float peak = min.x + fade;
-		const float radius = std::min({ ImGui::GetStyle().FrameRounding, fade, (max.y - min.y) * 0.5f });
-		const int first = drawList->VtxBuffer.Size;
-		drawList->PathLineTo({ peak, min.y });
-		drawList->PathArcToFast({ max.x - radius, min.y + radius }, radius, 9, 12);
-		drawList->PathArcToFast({ max.x - radius, max.y - radius }, radius, 0, 3);
-		drawList->PathLineTo({ peak, max.y });
-		drawList->PathArcToFast({ min.x + radius, max.y - radius }, radius, 3, 6);
-		drawList->PathArcToFast({ min.x + radius, min.y + radius }, radius, 6, 9);
-		drawList->PathFillConvex(ImGui::GetColorU32(ImVec4(color.x, color.y, color.z, color.w * Constants::LIST_HIGHLIGHT_FILL_ALPHA)));
-		drawList->AddRect(min, max, ImGui::GetColorU32(ImVec4(color.x, color.y, color.z, color.w * Constants::FEATURE_ROW_EDIT_ALPHA)),
-			radius, ImDrawFlags_None, Constants::NAV_PILL_OUTLINE_WIDTH * Util::GetUIScale());
-		for (int i = first; i < drawList->VtxBuffer.Size; ++i) {
-			auto& vertex = drawList->VtxBuffer[i];
-			const float x = vertex.pos.x;
-			const float strength = x < peak ? std::lerp(0.5f, 1.0f, ImSaturate((x - min.x) / std::max(1.0f, fade))) :
-			                                  ImSaturate((max.x - x) / std::max(1.0f, max.x - peak));
-			const auto alpha = static_cast<ImU32>(static_cast<float>(vertex.col >> IM_COL32_A_SHIFT) * strength);
-			vertex.col = (vertex.col & ~IM_COL32_A_MASK) | (alpha << IM_COL32_A_SHIFT);
-		}
 	}
 
 	struct SearchHit
@@ -817,24 +742,16 @@ void FeatureListRenderer::RenderFeatureList(
 	std::string& featureSearch,
 	bool& focusSearch,
 	std::string& pendingFeatureSelection,
-	std::map<std::string, bool>& categoryExpansionStates,
 	const std::function<void()>& drawGeneralSettings,
 	const std::function<void()>& drawAdvancedSettings,
-	float reservedBottomHeight,
 	Hooks& hooks)
 {
 	g_activeHooks = &hooks;
-	ImGui::BeginChild("Menus Table", ImVec2(0, -reservedBottomHeight), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-
-	if (!pendingFeatureSelection.empty()) {
-		ExpandSectionOf(pendingFeatureSelection, categoryExpansionStates);
+	if (!pendingFeatureSelection.empty())
 		featureSearch.clear();
-	}
 
-	auto menuList = BuildMenuList(featureSearch, categoryExpansionStates, drawGeneralSettings, drawAdvancedSettings);
-
+	const auto menuList = BuildMenuList(drawGeneralSettings, drawAdvancedSettings);
 	ResolveSelectionFromKey(menuList, selectedMenu);
-
 	HandlePendingFeatureSelection(pendingFeatureSelection, menuList, selectedMenu);
 
 	if (hooks.featureStep != 0) {
@@ -844,132 +761,55 @@ void FeatureListRenderer::RenderFeatureList(
 		hooks.featureStep = 0;
 	}
 
-	const bool narrow = ImGui::GetContentRegionAvail().x < ImGui::GetFontSize() * ThemeManager::Constants::NARROW_LAYOUT_WIDTH_EM;
-	if (narrow) {
-		RenderNavigatorBar(menuList, selectedMenu, featureSearch, focusSearch, categoryExpansionStates, hooks);
-		RenderRightColumn(menuList, selectedMenu, pendingFeatureSelection, hooks);
-	} else if (globals::menu->GetSettings().AutoHideFeatureList) {
-		RenderAutoHidePane(menuList, selectedMenu, featureSearch, focusSearch, pendingFeatureSelection, categoryExpansionStates, hooks);
-	} else if (ImGui::BeginTable("Menus Table", 2, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_Resizable)) {
-		ImGui::TableSetupColumn("##ListOfMenus", 0, ThemeManager::Constants::FEATURE_LIST_WIDTH_WEIGHT);
-		ImGui::TableSetupColumn("##MenuConfig", 0, ThemeManager::Constants::FEATURE_PAGE_WIDTH_WEIGHT);
-		ImGui::TableNextColumn();
-		RenderNavigation(menuList, selectedMenu, featureSearch, focusSearch, categoryExpansionStates, false, hooks);
-		ImGui::TableNextColumn();
-		RenderRightColumn(menuList, selectedMenu, pendingFeatureSelection, hooks);
-		ImGui::EndTable();
-	}
-	g_scrollToSelection = false;  // a hidden list drops the request rather than scrolling later
+	const bool page = selectedMenu < menuList.size() && std::holds_alternative<BuiltInMenu>(menuList[selectedMenu]);
+	const auto shell = MenuHeaderRenderer::RenderFrame(page, g_orbit);
+	RenderNavigation(shell, menuList, selectedMenu, featureSearch, focusSearch, hooks);
 
+	ImGui::SetCursorScreenPos(shell.pageMin);
+	if (ImGui::BeginChild("##Page", ImVec2(shell.pageMax.x - shell.pageMin.x, shell.pageMax.y - shell.pageMin.y), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+		Util::DrawRecacheBanner();
+		RenderRightColumn(menuList, selectedMenu, pendingFeatureSelection, hooks);
+	}
 	ImGui::EndChild();
+	g_scrollToSelection = false;
 	g_activeHooks = nullptr;
 }
 
 std::vector<FeatureListRenderer::MenuFuncInfo> FeatureListRenderer::BuildMenuList(
-	const std::string& featureSearch,
-	std::map<std::string, bool>& categoryExpansionStates,
 	const std::function<void()>& drawGeneralSettings,
 	const std::function<void()>& drawAdvancedSettings)
 {
-	// Build the menu list
-	auto& featureList = Feature::GetFeatureList();
-	auto sortedFeatureList{ featureList };  // need a copy so the load order is not lost
-	std::ranges::sort(sortedFeatureList, [](Feature* a, Feature* b) {
-		return a->GetDisplayName() < b->GetDisplayName();
-	});
-
-	const bool searching = !featureSearch.empty();
-	if (searching) {
-		const auto& hits = GetSearchHits(featureSearch);
-		std::erase_if(sortedFeatureList, [&hits](Feature* feat) { return !hits.contains(feat); });
-	}
-
 	auto menuList = std::vector<MenuFuncInfo>{
 		BuiltInMenu{ MenuPageIds::kHome, T("menu.features.home", "Home"), []() { RenderAuralisHome(); } },
 		BuiltInMenu{ MenuPageIds::kPresets, T("menu.features.presets", "Presets"), []() { PresetsPageRenderer::Render(); } },
 		BuiltInMenu{ MenuPageIds::kGeneral, T("menu.features.general", "General"), drawGeneralSettings, T("menu.features.general_description", "Shader compilation, keybindings, language and the look of this menu.") },
 		BuiltInMenu{ MenuPageIds::kAdvanced, T("menu.features.advanced", "Advanced"), drawAdvancedSettings, T("menu.features.advanced_description", "Developer tools, logging, profiling and utility features.") },
-		BuiltInMenu{ MenuPageIds::kCSEditor, T("menu.features.cs_editor", "CS Editor"), []() {} }
-	};  // NOTE: The menu list is rebuilt every frame, so category expansion states
-	// persist correctly. This is acceptable since the list is small and built
-	// infrequently, but could be optimized if performance becomes an issue.
-
-	if (!searching) {
-		std::vector<Feature*> pinnedFeatures;
-		for (const auto& shortName : globals::menu->GetPinnedFeatures()) {
-			const auto it = std::ranges::find_if(featureList, [&shortName](Feature* feat) { return feat->GetShortName() == shortName; });
-			if (it != featureList.end() && (*it)->IsInMenu() && (*it)->loaded && (*it)->GetCategory() != FeatureCategories::kUtility)
-				pinnedFeatures.push_back(*it);
-		}
-		if (!pinnedFeatures.empty()) {
-			const std::string key(kPinnedSectionKey);
-			const bool expanded = categoryExpansionStates.try_emplace(key, true).first->second;
-			menuList.push_back(CategoryHeader{ key, T("menu.features.pinned", "Pinned"), static_cast<int>(pinnedFeatures.size()), expanded });
-			if (expanded) {
-				for (Feature* feat : pinnedFeatures)
-					menuList.push_back(PinnedFeature{ feat });
-			}
-		}
-	}
-
-	// Group features by category. Utility features are deliberately absent: they are
-	// rendered as sub-tabs of the Advanced page instead of as their own list category.
-	std::map<std::string, std::vector<Feature*>, std::less<>> categorizedFeatures;
-	std::vector<Feature*> settingsFreeFeatures;
-	const bool alphabetical = globals::menu->GetSettings().FeatureListSort == Menu::FeatureSortMode::Alphabetical;
-	for (Feature* feat : sortedFeatureList) {
-		if (!feat->IsInMenu() || !feat->loaded || feat->GetCategory() == FeatureCategories::kUtility)
-			continue;
-		if (!feat->HasSettings())
-			settingsFreeFeatures.push_back(feat);
-		else if (alphabetical)  // already in display-name order
-			menuList.push_back(feat);
-		else
-			categorizedFeatures[std::string(feat->GetCategory())].push_back(feat);
-	}
-
-	auto appendSection = [&](const std::string& key, std::string label, const std::vector<Feature*>& features, bool expandedByDefault) {
-		if (features.empty())
-			return;
-		const bool expanded = searching || categoryExpansionStates.try_emplace(key, expandedByDefault).first->second;
-		menuList.push_back(CategoryHeader{ key, std::move(label), static_cast<int>(features.size()), expanded });
-		if (expanded)
-			std::ranges::copy(features, std::back_inserter(menuList));
+		BuiltInMenu{ MenuPageIds::kCSEditor, T("menu.features.cs_editor", "Auralis Editor"), []() {} }
 	};
+	if (FeatureIssues::HasFeatureIssues())
+		menuList.push_back(BuiltInMenu{ MenuPageIds::kIssues, T("menu.features.feature_issues", "Feature Issues"), []() { FeatureIssues::DrawFeatureIssuesUI(); } });
 
-	for (const auto category : FeatureCategories::kOrdered) {
-		if (auto it = categorizedFeatures.find(category); it != categorizedFeatures.end()) {
-			appendSection(it->first, Feature::TranslateCategory(category), it->second, false);
-			categorizedFeatures.erase(it);
-		}
+	std::vector<Feature*> features;
+	for (Feature* feat : Feature::GetFeatureList()) {
+		if (!feat->IsInMenu() || feat->GetCategory() == FeatureCategories::kUtility)
+			continue;
+		if (!feat->loaded && (feat->IsHiddenUnreleased() || (FeatureIssues::IsObsoleteFeature(feat->GetShortName()) && !globals::state->IsDeveloperMode())))
+			continue;
+		features.push_back(feat);
 	}
+	const bool alphabetical = globals::menu->GetSettings().FeatureListSort == Menu::FeatureSortMode::Alphabetical;
+	const auto rank = [alphabetical](Feature* feat) {
+		const auto [orbit, place] = PlaceOf(feat);
+		return std::tuple(orbit, !feat->loaded, !feat->HasSettings(), alphabetical ? 0 : place, feat->GetDisplayName());
+	};
+	std::ranges::sort(features, [&](Feature* a, Feature* b) { return rank(a) < rank(b); });
+	std::ranges::copy(features, std::back_inserter(menuList));
 
-	for (const auto& [category, features] : categorizedFeatures)
-		appendSection(category, Feature::TranslateCategory(category), features, false);
-
-	if (searching) {
-		auto utilityMatches = GetUtilityFeatures();
-		const auto& hits = GetSearchHits(featureSearch);
-		std::erase_if(utilityMatches, [&hits](Feature* feat) { return !hits.contains(feat); });
-		appendSection(std::string(FeatureCategories::kUtility), Feature::TranslateCategory(FeatureCategories::kUtility), utilityMatches, true);
+	for (const auto& shortName : globals::menu->GetPinnedFeatures()) {
+		const auto it = std::ranges::find_if(features, [&shortName](Feature* feat) { return feat->loaded && feat->GetShortName() == shortName; });
+		if (it != features.end())
+			menuList.push_back(PinnedFeature{ *it });
 	}
-
-	appendSection(std::string(kNoSettingsSectionKey), T("menu.features.no_settings_section", "No Settings"), settingsFreeFeatures, false);
-
-	auto unloadedFeatures = sortedFeatureList | std::ranges::views::filter([](Feature* feat) {
-		return !feat->loaded && feat->IsInMenu() && !feat->IsHiddenUnreleased() && feat->GetCategory() != FeatureCategories::kUtility && (!FeatureIssues::IsObsoleteFeature(feat->GetShortName()) || globals::state->IsDeveloperMode());
-	});
-	if (std::ranges::distance(unloadedFeatures) != 0) {
-		menuList.push_back(T("menu.features.unloaded_features", "Unloaded Features"));
-		std::ranges::copy(unloadedFeatures, std::back_inserter(menuList));
-	}
-	// Add top section for feature issues (rejected features, obsolete info, etc.)
-	if (FeatureIssues::HasFeatureIssues()) {
-		menuList.insert(menuList.begin(), BuiltInMenu{ MenuPageIds::kIssues, T("menu.features.feature_issues", "Feature Issues"), []() {
-														  FeatureIssues::DrawFeatureIssuesUI();
-													  } });
-	}
-
 	return menuList;
 }
 
@@ -991,12 +831,10 @@ void FeatureListRenderer::ResolveSelectionFromKey(
 		}
 	}
 
-	// The selected entry is gone: its category was collapsed, or the search filtered it out.
-	// Falling back to General is deterministic; keeping the stale index would render whichever
-	// unrelated entry has shifted into that slot.
-	const std::string generalKey = BuiltInEntryKey(MenuPageIds::kGeneral);
+	// The selected entry is gone (the issues page empties itself), so the page falls back to Home
+	const std::string homeKey = BuiltInEntryKey(MenuPageIds::kHome);
 	for (size_t i = 0; i < menuList.size(); ++i) {
-		if (EntryKey(menuList[i]) == generalKey) {
+		if (EntryKey(menuList[i]) == homeKey) {
 			selectedMenu = i;
 			return;
 		}
@@ -1100,239 +938,121 @@ void FeatureListRenderer::RenderFeaturePage(Feature* feat)
 	}
 }
 
-bool FeatureListRenderer::RenderNavigation(
+void FeatureListRenderer::RenderNavigation(
+	const Auralis::Shell& shell,
 	const std::vector<MenuFuncInfo>& menuList,
 	size_t& selectedMenu,
 	std::string& featureSearch,
 	bool& focusSearch,
-	std::map<std::string, bool>& categoryExpansionStates,
-	bool inPopup,
 	const Hooks& hooks)
 {
-	bool selectionMade = false;
-	const std::string currentKey = selectedMenu < menuList.size() ? EntryKey(menuList[selectedMenu]) : std::string();
-	const auto& style = ImGui::GetStyle();
-
-	const ImVec2 panelMin = ImGui::GetCursorScreenPos();
-	if (!inPopup) {
-		const ImVec2 room = ImGui::GetContentRegionAvail();
-		const float side = style.CellPadding.x;
-		const ImVec2 from(panelMin.x - side, panelMin.y - style.CellPadding.y);
-		const ImVec2 to(panelMin.x + room.x + side, panelMin.y + room.y);
-		ImGui::PushClipRect(from, to, false);
-		Auralis::SidebarPanel(ImGui::GetWindowDrawList(), from, to);
-		ImGui::PopClipRect();
-		ImGui::Dummy(ImVec2(0.0f, ImTrunc(ImGui::GetFontSize() * 0.2f)));
+	if (g_orbitKey != g_selectedEntryKey) {
+		g_orbitKey = g_selectedEntryKey;
+		Feature* const* feat = selectedMenu < menuList.size() ? std::get_if<Feature*>(&menuList[selectedMenu]) : nullptr;
+		g_orbit = feat ? PlaceOf(*feat).first : kAuralis;
 	}
-
-	if (Util::DrawFeatureSearchBar(featureSearch, 0.0f, focusSearch) && !featureSearch.empty()) {
-		const auto first = std::ranges::find_if(menuList, [](const MenuFuncInfo& entry) { return std::holds_alternative<Feature*>(entry); });
-		if (first != menuList.end()) {
-			Feature* feat = std::get<Feature*>(*first);
-			if (feat->GetCategory() == FeatureCategories::kUtility) {
-				globals::menu->SelectFeatureMenu(feat->GetShortName());
-			} else {
-				selectedMenu = static_cast<size_t>(std::distance(menuList.begin(), first));
-				g_selectedEntryKey = EntryKey(*first);
-			}
-			selectionMade = true;
-		}
-	}
-	focusSearch = false;
-
-	const bool selectOnNav = !inPopup;
-	{
-		MenuFonts::FontRoleGuard heading(Menu::FontRole::Heading);
-		g_headerLabelInset = ImGui::GetFontSize() * 1.7f + ImGui::GetTextLineHeight();
-	}
-	globals::state->PrimeUserEdits();
-
-	auto isCoreEntry = [](const MenuFuncInfo& entry) {
-		const auto* menu = std::get_if<BuiltInMenu>(&entry);
-		return menu && IsCoreMenu(menu->id);
+	const auto select = [&](size_t index, bool follow) {
+		selectedMenu = index;
+		g_selectedEntryKey = EntryKey(menuList[index]);
+		if (!follow)
+			g_orbitKey = g_selectedEntryKey;
 	};
 
-	if (ImGui::BeginChild("##FeatureNavList", ImVec2(0.0f, 0.0f), ImGuiChildFlags_NavFlattened)) {
-		ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(style.ItemSpacing.x, std::max(1.0f, style.ItemSpacing.y * 0.3f)));
-		if (featureSearch.empty()) {
-			MenuFonts::FontRoleGuard fontGuard(Menu::FontRole::Heading);
-			for (const auto pageId : kNavPillOrder) {
-				const auto found = std::ranges::find_if(menuList, [&](const MenuFuncInfo& entry) {
-					const auto* menu = std::get_if<BuiltInMenu>(&entry);
-					return menu && menu->id == pageId;
-				});
-				if (found == menuList.end())
-					continue;
-				const auto& menu = std::get<BuiltInMenu>(*found);
-				const std::string key = BuiltInEntryKey(menu.id);
-				if (menu.id == MenuPageIds::kCSEditor) {
-					const bool canOpenEditor = EditorWindow::CanBeOpen();
-					if (DrawNavRow(menu, false, !canOpenEditor)) {
-						if (canOpenEditor)
-							CSEditor::OpenEditorWindow();
-						else
-							EditorWindow::GetSingleton()->WarnOpeningBlocked();
-					}
-					Util::HoverTip(canOpenEditor ? T("menu.features.cs_editor_tooltip", "Opens the CS Editor window") :
-					                               T("menu.features.cs_editor_needs_save", "Load a save to open the CS Editor"));
-				} else if (DrawNavRow(menu, key == currentKey, false)) {
-					selectedMenu = static_cast<size_t>(std::distance(menuList.begin(), found));
-					g_selectedEntryKey = key;
-					selectionMade = true;
+	const auto names = OrbitNames();
+	const bool searching = !featureSearch.empty();
+	if (const int picked = Auralis::Orbit(shell, names.data(), kOrbitCount, searching ? -1 : g_orbit); picked >= 0) {
+		featureSearch.clear();
+		if (picked != g_orbit || searching) {
+			g_orbit = picked;
+			for (size_t i = 0; i < menuList.size(); ++i) {
+				Feature* const* feat = std::get_if<Feature*>(&menuList[i]);
+				if (picked == kAuralis ? EntryKey(menuList[i]) == BuiltInEntryKey(MenuPageIds::kHome) : feat && PlaceOf(*feat).first == picked) {
+					select(i, false);
+					break;
 				}
 			}
-			const ImVec2 rule = ImGui::GetCursorScreenPos();
-			const float em = ImGui::GetFontSize();
-			Auralis::FadeLine(ImGui::GetWindowDrawList(), rule.x + em * 0.9f, rule.x + ImGui::GetContentRegionAvail().x, ImTrunc(rule.y + em * 0.3f), 1.0f,
-				ImGui::GetColorU32(Util::Anim::ScaleAlpha(Util::Colors::GetAccent(), 0.6f)), ImGui::GetColorU32(Util::Anim::ScaleAlpha(Util::Colors::GetAccent(), 0.0f)));
-			ImGui::Dummy(ImVec2(0.0f, em * 0.6f));
 		}
+	}
 
-		bool anyFeature = false;
-		for (size_t i = 0; i < menuList.size(); i++) {
-			if (isCoreEntry(menuList[i]))
-				continue;
-			anyFeature = anyFeature || std::holds_alternative<Feature*>(menuList[i]);
-			std::visit(ListMenuVisitor{ i, selectedMenu, categoryExpansionStates, currentKey, selectOnNav, selectionMade, hooks }, menuList[i]);
+	const float width = shell.listMax.x - shell.listMin.x;
+	ImGui::SetCursorScreenPos(shell.listMin);
+	ImGui::BeginChild("##FeatureSearch", ImVec2(width, ImGui::GetFrameHeightWithSpacing()), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollbar);
+	const bool submitted = Util::DrawFeatureSearchBar(featureSearch, 0.0f, focusSearch);
+	ImGui::EndChild();
+	focusSearch = false;
+
+	std::vector<size_t> shown;
+	std::vector<Feature*> tools;
+	if (featureSearch.empty()) {
+		for (size_t i = 0; i < menuList.size(); ++i) {
+			Feature* const* feat = std::get_if<Feature*>(&menuList[i]);
+			if (feat ? PlaceOf(*feat).first == g_orbit : g_orbit == kAuralis)
+				shown.push_back(i);
 		}
+	} else {
+		const auto& hits = GetSearchHits(featureSearch);
+		for (size_t i = 0; i < menuList.size(); ++i) {
+			Feature* const* feat = std::get_if<Feature*>(&menuList[i]);
+			if (feat && hits.contains(*feat))
+				shown.push_back(i);
+		}
+		tools = GetUtilityFeatures();
+		std::erase_if(tools, [&hits](Feature* feat) { return !hits.contains(feat); });
+	}
+	if (submitted && !featureSearch.empty()) {
+		if (!shown.empty())
+			select(shown.front(), true);
+		else if (!tools.empty())
+			globals::menu->SelectFeatureMenu(tools.front()->GetShortName());
+	}
 
-		if (!featureSearch.empty() && !anyFeature) {
-			ImGui::Spacing();
+	globals::state->PrimeUserEdits();
+	const float top = shell.listMin.y + ImGui::GetFrameHeightWithSpacing() + ImGui::GetFontSize();
+	ImGui::SetCursorScreenPos(ImVec2(shell.listMin.x, top));
+	if (ImGui::BeginChild("##FeatureNavList", ImVec2(width, shell.listMax.y - top), ImGuiChildFlags_NavFlattened)) {
+		MenuFonts::FontRoleGuard fontGuard(Menu::FontRole::Subheading);
+		ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 0.0f));
+		const ImGuiID heightId = ImGui::GetID(g_orbit);
+		const float room = ImGui::GetContentRegionAvail().y;
+		const float rows = ImGui::GetStateStorage()->GetFloat(heightId, Auralis::OrbitRowHeight() * static_cast<float>(shown.size() + tools.size()));
+		if (!searching && rows < room)
+			ImGui::SetCursorPosY(ImTrunc((room - rows) * 0.5f));
+		const float from = ImGui::GetCursorPosY();
+
+		ListRows list{ hooks };
+		bool pins = false;
+		for (const size_t i : shown) {
+			const auto& entry = menuList[i];
+			const std::string key = EntryKey(entry);
+			bool picked = false;
+			if (const auto* menu = std::get_if<BuiltInMenu>(&entry)) {
+				picked = list.PageRow(*menu, key == g_selectedEntryKey);
+			} else if (const auto* pinned = std::get_if<PinnedFeature>(&entry)) {
+				if (!std::exchange(pins, true)) {
+					ImGui::Dummy(ImVec2(0.0f, ImGui::GetFontSize() * 0.6f));
+					Util::TextUnformattedDisabled(T("menu.features.pinned", "Pinned"));
+				}
+				picked = list.FeatureRow(pinned->feature, key == g_selectedEntryKey, true);
+			} else {
+				picked = list.FeatureRow(std::get<Feature*>(entry), key == g_selectedEntryKey, false);
+			}
+			if (picked)
+				select(i, searching);
+		}
+		for (Feature* feat : tools) {
+			if (list.FeatureRow(feat, false, false))
+				globals::menu->SelectFeatureMenu(feat->GetShortName());
+		}
+		if (!featureSearch.empty() && shown.empty() && tools.empty()) {
 			ImGui::PushTextWrapPos(0.0f);
 			const auto noResults = I18n::GetSingleton()->Format("menu.features.no_search_results", { { "search", featureSearch } }, "Nothing matches \"{search}\".");
 			Util::TextUnformattedDisabled(noResults.c_str());
 			ImGui::PopTextWrapPos();
 		}
+		ImGui::GetStateStorage()->SetFloat(heightId, ImGui::GetCursorPosY() - from);
 		ImGui::PopStyleVar();
 	}
 	ImGui::EndChild();
-
-	return selectionMade;
-}
-
-void FeatureListRenderer::RenderNavigatorBar(
-	const std::vector<MenuFuncInfo>& menuList,
-	size_t& selectedMenu,
-	std::string& featureSearch,
-	bool& focusSearch,
-	std::map<std::string, bool>& categoryExpansionStates,
-	const Hooks& hooks)
-{
-	constexpr const char* kPopupId = "##FeatureNavigator";
-	static bool navigatorOpenLastFrame = false;
-	static bool pressedWhileOpen = false;
-	const ImVec2 barStart = ImGui::GetCursorScreenPos();
-	const float barWidth = ImGui::GetContentRegionAvail().x;
-
-	bool open = focusSearch;
-	{
-		MenuFonts::FontRoleGuard fontGuard(Menu::FontRole::Subheading);
-		const std::string location = selectedMenu < menuList.size() ? DescribeLocation(menuList[selectedMenu]) : std::string();
-		ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
-		const bool clicked = Util::Icons::Button(std::format("{}###OpenFeatureNavigator", location).c_str(), Util::Icons::Kind::Menu, ImVec2(-FLT_MIN, 0.0f));
-		ImGui::PopStyleVar();
-		if (ImGui::IsItemActivated())
-			pressedWhileOpen = navigatorOpenLastFrame;
-		if (clicked && !pressedWhileOpen)
-			open = true;
-	}
-	const float barBottom = ImGui::GetItemRectMax().y;
-	if (auto _tt = Util::HoverTooltipWrapper())
-		ImGui::Text("%s", T("menu.features.browse_tooltip", "Browse and search features (Ctrl+F)"));
-
-	const ImGuiID popupId = ImGui::GetID(kPopupId);
-	if (open && !ImGui::IsPopupOpen(popupId, ImGuiPopupFlags_None))
-		ImGui::OpenPopup(popupId);
-
-	ImGui::SetNextWindowPos(ImVec2(barStart.x, barBottom + ImGui::GetStyle().ItemSpacing.y));
-	ImGui::SetNextWindowSize(ImVec2(barWidth, ImGui::GetWindowHeight() * ThemeManager::Constants::NAVIGATOR_POPUP_HEIGHT_RATIO));
-	if (ImGui::BeginPopupEx(popupId, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize)) {
-		if (RenderNavigation(menuList, selectedMenu, featureSearch, focusSearch, categoryExpansionStates, true, hooks))
-			ImGui::CloseCurrentPopup();
-		ImGui::EndPopup();
-	}
-	navigatorOpenLastFrame = ImGui::IsPopupOpen(popupId, ImGuiPopupFlags_None);
-	focusSearch = false;
-
-	ImGui::Spacing();
-}
-
-void FeatureListRenderer::RenderAutoHidePane(
-	const std::vector<MenuFuncInfo>& menuList,
-	size_t& selectedMenu,
-	std::string& featureSearch,
-	bool& focusSearch,
-	std::string& pendingFeatureSelection,
-	std::map<std::string, bool>& categoryExpansionStates,
-	const Hooks& hooks)
-{
-	using Constants = ThemeManager::Constants;
-	const float scale = Util::GetUIScale();
-	const ImVec2 areaMin = ImGui::GetCursorScreenPos();
-	const ImVec2 avail = ImGui::GetContentRegionAvail();
-	const float drawerWidth = std::max(avail.x * Constants::AUTOHIDE_PANEL_WIDTH_RATIO, Constants::AUTOHIDE_PANEL_MIN_WIDTH * scale);
-
-	// The page takes the full width, so it never reflows while the list slides over its left edge. It keeps the
-	// gutter a table cell would give it, which is also where the grip sits.
-	const float gutter = ImGui::GetStyle().CellPadding.x;
-	ImGui::Indent(gutter);
-	RenderRightColumn(menuList, selectedMenu, pendingFeatureSelection, hooks);
-	ImGui::Unindent(gutter);
-
-	auto& drawer = g_drawer;
-	const double now = ImGui::GetTime();
-	const ImVec2 mouse = ImGui::GetIO().MousePos;
-	const bool inY = ImGui::IsMousePosValid(&mouse) && mouse.y >= areaMin.y && mouse.y <= areaMin.y + avail.y;
-	const bool inEdge = inY && mouse.x >= areaMin.x - Constants::AUTOHIDE_EDGE_SLOP * scale && mouse.x < areaMin.x + Constants::AUTOHIDE_ACTIVATION_ZONE_WIDTH * scale;
-	const bool inDrawer = inY && mouse.x >= areaMin.x && mouse.x < areaMin.x + drawerWidth;
-
-	if (focusSearch)
-		drawer.open = true;
-
-	if (!drawer.open) {
-		// Opens after the cursor has rested on the edge for a moment, so passing by does not flash the list
-		if (!inEdge)
-			drawer.hoverSince = -1.0;
-		else if (drawer.hoverSince < 0.0)
-			drawer.hoverSince = now;
-		else if (now - drawer.hoverSince >= Constants::AUTOHIDE_OPEN_DELAY)
-			drawer.open = true;
-	} else if (inDrawer || drawer.keepOpen) {
-		drawer.leaveSince = -1.0;
-	} else if (drawer.leaveSince < 0.0) {
-		drawer.leaveSince = now;
-	} else if (now - drawer.leaveSince >= Constants::AUTOHIDE_CLOSE_DELAY) {
-		drawer.open = false;
-		drawer.leaveSince = drawer.hoverSince = -1.0;
-	}
-
-	// Exponential smoothing: frame-rate independent, fast at first and settling softly
-	const float target = drawer.open ? 1.0f : 0.0f;
-	drawer.progress = Util::Anim::Smooth(drawer.progress, target, Constants::AUTOHIDE_ANIM_SPEED);
-
-	if (drawer.progress <= 0.0f) {
-		// A thin grip on the edge hints that the list is there
-		const float grip = Constants::AUTOHIDE_GRIP_WIDTH * scale;
-		ImVec4 gripColor = Util::Colors::GetSecondary();
-		gripColor.w *= Constants::AUTOHIDE_GRIP_ALPHA;
-		ImGui::GetWindowDrawList()->AddRectFilled(areaMin, ImVec2(areaMin.x + grip, areaMin.y + avail.y), ImGui::GetColorU32(gripColor));
-		drawer.keepOpen = false;
-		if (!drawer.open)
-			focusSearch = false;
-		return;
-	}
-
-	ImGui::SetCursorScreenPos(ImVec2(areaMin.x - drawerWidth * (1.0f - drawer.progress), areaMin.y));
-	ImVec4 background = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
-	background.w = 1.0f;
-	ImGui::PushStyleColor(ImGuiCol_ChildBg, background);
-	if (ImGui::BeginChild("##FeatureListDrawer", ImVec2(drawerWidth, avail.y), ImGuiChildFlags_Borders)) {
-		RenderNavigation(menuList, selectedMenu, featureSearch, focusSearch, categoryExpansionStates, false, hooks);
-		// An active field or an open popup holds the list open even with the cursor elsewhere
-		drawer.keepOpen = ImGui::IsAnyItemActive() || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
-	}
-	ImGui::EndChild();
-	ImGui::PopStyleColor();
 }
 
 void FeatureListRenderer::RenderRightColumn(
@@ -1350,95 +1070,28 @@ void FeatureListRenderer::RenderRightColumn(
 	}
 }
 
-void FeatureListRenderer::ListMenuVisitor::Select(const std::string& entryKey)
+bool FeatureListRenderer::ListRows::PageRow(const BuiltInMenu& menu, bool selected)
 {
-	selectedMenuRef = listId;
-	g_selectedEntryKey = entryKey;
-	selectionMade = true;
-}
-
-void FeatureListRenderer::ListMenuVisitor::operator()(const BuiltInMenu& menu)
-{
-	MenuFonts::FontRoleGuard fontGuard(Menu::FontRole::Subheading);
-
-	const std::string key = BuiltInEntryKey(menu.id);
-	// Use error color for Feature Issues menu item
-	const bool isFeatureIssues = menu.id == MenuPageIds::kIssues;
-	if (isFeatureIssues)
-		ImGui::PushStyleColor(ImGuiCol_Text, globals::menu->GetSettings().Theme.StatusPalette.Error);
-
-	// The row's text lines up with the category labels; the highlight still spans the whole row
-	ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ListRowTextInset());
-	const std::string label = std::format("{} ###{}", menu.name, menu.id);
-	if (menu.id == MenuPageIds::kCSEditor) {
-		// Launcher entry: opens the editor without leaving the current page.
-		const bool canOpenEditor = EditorWindow::CanBeOpen();
-		if (Util::Selectable(label.c_str(), false, NavigationSelectableFlags(false))) {
-			if (canOpenEditor)
-				CSEditor::OpenEditorWindow();
-			else  // Without a save, says why
-				EditorWindow::GetSingleton()->WarnOpeningBlocked();
-		}
-		Util::HoverTip(canOpenEditor ? T("menu.features.cs_editor_tooltip", "Opens the CS Editor window") :
-		                               T("menu.features.cs_editor_needs_save", "Load a save to open the CS Editor"));
-	} else if (Util::Selectable(label.c_str(), key == currentKey, NavigationSelectableFlags(selectOnNav))) {
-		Select(key);
+	const std::string label = std::format("{}###{}", menu.name, menu.id);
+	if (menu.id != MenuPageIds::kCSEditor) {
+		const bool issues = menu.id == MenuPageIds::kIssues;
+		return Auralis::OrbitRow(label.c_str(), selected, issues ? globals::menu->GetSettings().Theme.StatusPalette.Error : ImGui::GetStyleColorVec4(ImGuiCol_Text), true);
 	}
 
-	if (isFeatureIssues)
-		ImGui::PopStyleColor();
-}
-
-void FeatureListRenderer::ListMenuVisitor::operator()(const std::string& label)
-{
-	// Static list headings share the category header's font, metrics and alignment.
-	AddSectionGap();
-	MenuFonts::FontRoleGuard fontGuard(Menu::FontRole::Heading);
-	Util::DrawCategoryLabel(label.c_str());
-}
-
-void FeatureListRenderer::ListMenuVisitor::operator()(const CategoryHeader& header)
-{
-	MenuFonts::FontRoleGuard fontGuard(Menu::FontRole::Heading);
-	bool isExpanded = header.expanded;
-	const ImVec2 rowMin = ImGui::GetCursorScreenPos();
-	const float rowWidth = ImGui::GetContentRegionAvail().x;
-	if (Util::DrawCategoryHeader(header.name.c_str(), header.label.c_str(), isExpanded, header.count))
-		globals::menu->SetFeatureSectionExpanded(header.name, isExpanded);
-	const ImVec2 rowMax(rowMin.x + rowWidth, ImGui::GetCursorScreenPos().y);
-
-	// Right-click: fold the whole list down to its headings, or open all of it
-	ImGui::PushID(header.name.c_str());
-	if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(rowMin, rowMax) && ImGui::IsMouseReleased(ImGuiMouseButton_Right))
-		ImGui::OpenPopup("##CategoryHeaderMenu");
-	if (ImGui::BeginPopup("##CategoryHeaderMenu")) {
-		{
-			// Scoped so the font pops before EndPopup closes the popup
-			MenuFonts::FontRoleGuard menuFont(Menu::FontRole::Body);
-			if (ImGui::MenuItem(T("menu.features.collapse_all", "Collapse All")))
-				globals::menu->SetAllFeatureSectionsExpanded(false);
-			if (ImGui::MenuItem(T("menu.features.expand_all", "Expand All")))
-				globals::menu->SetAllFeatureSectionsExpanded(true);
-		}
-		ImGui::EndPopup();
+	// Launcher row, the open page stays where it is
+	const bool canOpen = EditorWindow::CanBeOpen();
+	if (Auralis::OrbitRow(label.c_str(), false, ImGui::GetStyleColorVec4(canOpen ? ImGuiCol_Text : ImGuiCol_TextDisabled), false)) {
+		if (canOpen)
+			CSEditor::OpenEditorWindow();
+		else
+			EditorWindow::GetSingleton()->WarnOpeningBlocked();
 	}
-	ImGui::PopID();
+	Util::HoverTip(canOpen ? T("menu.features.cs_editor_tooltip", "Opens the Auralis Editor window") : T("menu.features.cs_editor_needs_save", "Load a save to open the Auralis Editor"));
+	return false;
 }
 
-void FeatureListRenderer::ListMenuVisitor::operator()(Feature* feat)
+bool FeatureListRenderer::ListRows::FeatureRow(Feature* feat, bool selected, bool inPinnedSection)
 {
-	DrawFeatureRow(feat, false);
-}
-
-void FeatureListRenderer::ListMenuVisitor::operator()(const PinnedFeature& pinned)
-{
-	DrawFeatureRow(pinned.feature, true);
-}
-
-void FeatureListRenderer::ListMenuVisitor::DrawFeatureRow(Feature* feat, bool inPinnedSection)
-{
-	MenuFonts::FontRoleGuard fontGuard(Menu::FontRole::Subheading);
-
 	const auto featureName = feat->GetShortName();
 	bool isDisabled = globals::state->IsFeatureDisabled(featureName);
 	bool isLoaded = feat->loaded;
@@ -1460,40 +1113,21 @@ void FeatureListRenderer::ListMenuVisitor::DrawFeatureRow(Feature* feat, bool in
 		textColor = feat->installed ? themeSettings.StatusPalette.RestartNeeded : themeSettings.StatusPalette.Disable;
 	}
 
-	const std::string key = FeatureEntryKey(featureName);
+	if (isLoaded && !isDisabled && !feat->HasSettings())
+		textColor = ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
+
 	ImGui::PushID(inPinnedSection ? "Pinned" : "Listed");
 	ImGui::PushID(featureName.c_str());
 
 	const bool isUtility = feat->GetCategory() == FeatureCategories::kUtility;
-	// The row's text lines up with the category label above it; the highlight still spans the whole row
-	const float rowTextInset = ListRowTextInset();
-	ImGui::SetCursorPosX(ImGui::GetCursorPosX() + rowTextInset);
-	const bool edited = isLoaded && !isDisabled && globals::state->HasUserEdits(feat);
-	auto* drawList = ImGui::GetWindowDrawList();
-	static ImDrawListSplitter editedRowSplitter;
-	if (edited) {
-		editedRowSplitter.Split(drawList, 2);
-		editedRowSplitter.SetCurrentChannel(drawList, 1);
-	}
-	ImGui::PushStyleColor(ImGuiCol_Text, textColor);
-	// The ID comes from the short name, so it survives a language change.
-	if (Util::Selectable(std::format("{} ###Row", feat->GetDisplayName()).c_str(), key == currentKey, NavigationSelectableFlags(selectOnNav && !isUtility))) {
-		if (isUtility) {
-			globals::menu->SelectFeatureMenu(featureName);
-			selectionMade = true;
-		} else {
-			Select(key);
-		}
-	}
-	ImGui::PopStyleColor();
-	if (edited) {
-		editedRowSplitter.SetCurrentChannel(drawList, 0);
-		DrawEditedRowFill(drawList, ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), Util::Colors::GetSuccess());
-		editedRowSplitter.Merge(drawList);
-	}
-	if (g_scrollToSelection && key == currentKey && !ImGui::IsItemVisible())
-		ImGui::SetScrollHereY();
+	const bool picked = Auralis::OrbitRow(std::format("{}###Row", feat->GetDisplayName()).c_str(), selected, textColor, !isUtility);
+	const ImVec2 rowMin = ImGui::GetItemRectMin();
 	const float rowHeight = ImGui::GetItemRectSize().y;
+	const float em = ImGui::GetFontSize();
+	if (isLoaded && !isDisabled && !selected && globals::state->HasUserEdits(feat))
+		ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(rowMin.x + em * 0.7f, rowMin.y + rowHeight * 0.5f), em * 0.13f, ImGui::GetColorU32(Util::Colors::GetSuccess()));
+	if (g_scrollToSelection && selected && !ImGui::IsItemVisible())
+		ImGui::SetScrollHereY();
 	RenderRowContextMenu(feat);
 
 	// The stage badge sits right after the name, regardless of loaded state
@@ -1529,7 +1163,7 @@ void FeatureListRenderer::ListMenuVisitor::DrawFeatureRow(Feature* feat, bool in
 		if (const auto it = hits.find(feat); it != hits.end() && !it->second.nameMatch && !it->second.settingLabel.empty()) {
 			MenuFonts::FontRoleGuard subtextGuard(Menu::FontRole::Subtext);
 			const std::string hint = it->second.extraSettings > 0 ? std::format("{} (+{})", it->second.settingLabel, it->second.extraSettings) : it->second.settingLabel;
-			const float indent = rowTextInset + ImGui::GetFontSize() * ThemeManager::Constants::FEATURE_LIST_HINT_INDENT_EM;
+			const float indent = em * (1.1f + ThemeManager::Constants::FEATURE_LIST_HINT_INDENT_EM);
 			ImGui::Indent(indent);
 			Util::TextUnformattedDisabled(hint.c_str());
 			ImGui::Unindent(indent);
@@ -1538,9 +1172,10 @@ void FeatureListRenderer::ListMenuVisitor::DrawFeatureRow(Feature* feat, bool in
 
 	ImGui::PopID();
 	ImGui::PopID();
+	return picked;
 }
 
-void FeatureListRenderer::ListMenuVisitor::RenderRowContextMenu(Feature* feat) const
+void FeatureListRenderer::ListRows::RenderRowContextMenu(Feature* feat) const
 {
 	if (!ImGui::BeginPopupContextItem("##FeatureRowMenu"))
 		return;
@@ -1606,18 +1241,6 @@ void FeatureListRenderer::DrawMenuVisitor::operator()(const BuiltInMenu& menu)
 	ImGui::EndChild();
 	if (!editedBefore && WasItemEditedThisFrame() && !globals::menu->AreSettingEditsIgnored())
 		globals::menu->MarkUnsavedChanges();
-}
-
-void FeatureListRenderer::DrawMenuVisitor::operator()(const std::string&)
-{
-	// std::unreachable() from c++23
-	// you are not supposed to have selected a label!
-}
-
-void FeatureListRenderer::DrawMenuVisitor::operator()(const CategoryHeader&)
-{
-	// Category headers are not selectable in the right panel
-	BrowserUI::EmptyState(T("menu.features.select_feature_left", "Please select a feature from the left."));
 }
 
 void FeatureListRenderer::DrawMenuVisitor::operator()(const PinnedFeature& pinned)

@@ -409,7 +409,7 @@ void OverlayRenderer::InitializeImGuiFrame(Menu& menu)
 	if (menu.lastDisplaySize.x > 0.f && menu.lastDisplaySize != currentDisplaySize) {
 		logger::info("Display size changed: {}x{} -> {}x{}, resetting window layout",
 			menu.lastDisplaySize.x, menu.lastDisplaySize.y, currentDisplaySize.x, currentDisplaySize.y);
-		menu.resetLayout = true;
+		menu.ResetWindow();
 		EditorWindow::GetSingleton()->resetLayout = true;
 		Effects11Editor::GetSingleton().RequestLayoutReset();
 	}

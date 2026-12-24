@@ -131,6 +131,13 @@ public:
 	void Open();
 	/** @brief Closes the main menu and saves the State::SELF_SAVING_SETTINGS that changed. */
 	void Close();
+	bool IsFullScreen() const { return fullScreen; }
+	/** @brief Fills the screen, or goes back to the window the user last placed and sized. */
+	void SetFullScreen(bool full);
+	/** @brief Shrinks the menu to a small bar, or opens it again. Opening the menu always opens it in full. */
+	void SetMinimized(bool shrink);
+	/** @brief Puts the window back in the middle of the screen at its default size. */
+	void ResetWindow();
 	float openFade = 0.0f;  // 0 = closed, 1 = fully open; eased toward IsOpen() each frame
 
 	/** @brief Eases openFade toward IsOpen(), or snaps to it when the menu fade setting is off. */
@@ -233,7 +240,6 @@ public:
 
 	// Display size tracking for cross-session resolution change detection
 	float2 lastDisplaySize{};
-	bool resetLayout = false;
 
 	// Used for resetting input keys to solve alt-tab stuck issue
 	std::atomic<bool> focusChanged = false;
@@ -468,7 +474,6 @@ public:
 		bool FirstTimeSetupCompleted = false;                                                                                // Track if first-time setup has been completed
 		bool SkipClearCacheConfirmation = false;                                                                             // Skip confirmation dialog when clearing shader cache
 		bool ShowPerformanceOverlay = false;                                                                                 // Performance overlay window shown
-		bool AutoHideFeatureList = false;                                                                                    // Auto-hide left feature list panel, show on hover
 		float AnimationSpeed = 1.0f;                                                                                         // Menu animation speed multiplier (Util::Anim::Speed clamps it to the supported range)
 		bool ReduceUIAnimations = false;                                                                                     // Snap menu animations (hover fades, slides, expanding search) instead of easing
 		std::uint32_t FeatureListFilter = 0;                                                                                 // Feature list filters (FeatureListFilter bits); read in Load, unknown bits dropped
@@ -521,15 +526,6 @@ public:
 	bool IsFeaturePinned(const std::string& shortName) const;
 	void SetFeaturePinned(const std::string& shortName, bool pinned);
 	const std::vector<std::string>& GetPinnedFeatures() const { return pinnedFeatures; }
-
-	/** @brief Expands or collapses one feature list section (a category key, or the Pinned / No Settings section)
-	 *  and queues the layout save, so collapsed sections stay collapsed across sessions. */
-	void SetFeatureSectionExpanded(const std::string& section, bool expanded);
-	/** @brief Expands or collapses every feature list section seen so far and queues the layout save. */
-	void SetAllFeatureSectionsExpanded(bool expanded);
-
-	bool IsSidePanelLayout() const { return sidePanelLayout; }
-	void SetSidePanelLayout(bool enabled);
 
 	/** @brief Marks a feature's settings as edited from outside its page, so the unsaved check re-diffs it. */
 	void MarkFeatureEdited(Feature* feature);
@@ -594,9 +590,6 @@ private:
 	// Menu navigation
 	std::string pendingFeatureSelection;  // Feature to select on next frame
 	std::vector<std::string> pinnedFeatures;
-	std::map<std::string, bool> featureSectionExpansion;
-	bool sidePanelLayout = false;
-	bool layoutChangeRequested = false;
 	bool unsavedChanges = false;
 	bool ignoreEditsThisFrame = false;
 	uint64_t settingsGeneration = 1;
@@ -611,6 +604,11 @@ private:
 	std::atomic<bool> unsavedResetPending = false;
 	bool suppressNextEscape = false;
 	bool popupOpenLastFrame = false;
+	bool fullScreen = false;
+	bool minimized = false;
+	bool placeWindow = true;
+	ImVec2 windowPos{};
+	ImVec2 windowSize{};
 	int pendingFeatureStep = 0;           // Ctrl+PgUp / Ctrl+PgDn request, applied by the feature list this frame
 	Feature* shownFeature = nullptr;      // Feature whose page the right column drew; read by shortcuts the frame after
 
@@ -669,6 +667,8 @@ private:
 	void DrawAdvancedSettings();
 	void DrawDisableAtBootSettings();
 	void ApplyWindowLayout();
+	/** @brief Remembers where the user moved and sized the window, and scales its text to match. Call right after Begin. */
+	void TrackWindow();
 	/** @brief Applies a queued undo or redo before anything draws, and reports it with a toast. */
 	void ApplyPendingUndo();
 	/** @brief Binds the shortcut table's actions to this menu's state. */

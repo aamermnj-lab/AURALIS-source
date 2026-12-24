@@ -1,8 +1,8 @@
 # Detail Maps Pack
 
-Tiling micro detail for the Detail Maps feature in Bottled Shaders. It adds stone grit, wood grain, leather pores, fabric weave and similar surface detail to textures up close, without editing the textures themselves.
+Tiling micro detail for the Detail Maps feature in Auralis. It adds stone grit, wood grain, leather pores, fabric weave and similar surface detail to textures up close, without editing the textures themselves.
 
-Requires Bottled Shaders with Detail Maps enabled. Without this pack the feature has nothing to draw, and its settings page shows a warning.
+Requires Auralis with Detail Maps enabled. Without this pack the feature has nothing to draw, and its settings page shows a warning.
 
 ## What's in the pack
 

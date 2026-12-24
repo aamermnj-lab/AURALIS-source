@@ -1,0 +1,7 @@
+{
+    "_feature": "ExponentialHeightFog",
+    "_metadata": {
+        "description": "ExponentialHeightFog scene settings overwrite (Time of Day - Dawn)"
+    },
+    "vanillaFogStrength": 0.1599999964237213
+}

@@ -6,6 +6,7 @@
 #include <cstring>
 #include <span>
 #include <string>
+#include <vector>
 
 #include <detours/detours.h>
 #include <imgui.h>
@@ -298,25 +299,40 @@ namespace
 		return InterceptColorEdit(RealColorEdit4, label, col, 4, flags);
 	}
 
+	bool StepCombo(const char* label, int* current, const char* const items[], int itemCount, int popupMaxHeight)
+	{
+		Auralis::OfferSteps(items, itemCount, *current);
+		return Auralis::FinishSteps(current, RealComboArray(label, current, items, itemCount, popupMaxHeight));
+	}
+
+	bool StepCombo(const char* label, int* current, const char* items, int popupMaxHeight)
+	{
+		static std::vector<const char*> names;
+		names.clear();
+		for (const char* item = items; *item; item += std::strlen(item) + 1)
+			names.push_back(item);
+		Auralis::OfferSteps(names.data(), static_cast<int>(names.size()), *current);
+		return Auralis::FinishSteps(current, RealComboZeroSeparated(label, current, items, popupMaxHeight));
+	}
+
 	bool DetouredComboArray(const char* label, int* current, const char* const items[],
 		int itemCount, int popupMaxHeight)
 	{
 		if (!ShouldIntercept())
-			return RealComboArray(label, current, items, itemCount, popupMaxHeight);
+			return StepCombo(label, current, items, itemCount, popupMaxHeight);
 		InterceptedCall interceptedCall;
 		SceneWidgetBinding::Guard guard(label, SceneWidgetBinding::Value::Int(current));
-		return guard.Finish(
-			RealComboArray(label, guard.Int(), items, itemCount, popupMaxHeight));
+		return guard.Finish(StepCombo(label, guard.Int(), items, itemCount, popupMaxHeight));
 	}
 
 	bool DetouredComboZeroSeparated(const char* label, int* current, const char* items,
 		int popupMaxHeight)
 	{
 		if (!ShouldIntercept())
-			return RealComboZeroSeparated(label, current, items, popupMaxHeight);
+			return StepCombo(label, current, items, popupMaxHeight);
 		InterceptedCall interceptedCall;
 		SceneWidgetBinding::Guard guard(label, SceneWidgetBinding::Value::Int(current));
-		return guard.Finish(RealComboZeroSeparated(label, guard.Int(), items, popupMaxHeight));
+		return guard.Finish(StepCombo(label, guard.Int(), items, popupMaxHeight));
 	}
 
 	bool DetouredRadioButton(const char* label, int* v, int buttonValue)

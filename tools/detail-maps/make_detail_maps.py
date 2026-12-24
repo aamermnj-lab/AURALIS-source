@@ -30,7 +30,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-USER_AGENT = "BottledShaders-detailmaps/1.0"
+USER_AGENT = "Auralis-detailmaps/1.0"
 MAPS = ("Color", "NormalDX", "Roughness", "AmbientOcclusion", "Displacement")
 MIN_NORMAL_SLOPE_RMS = 0.03
 

@@ -1,0 +1,37 @@
+{
+    "_feature": "PhysicalSky",
+    "_metadata": {
+        "description": "PhysicalSky scene settings overwrite (Weather)",
+        "timeOfDayEnabled": true
+    },
+    "sunlightColor": {
+        "x": 29.07796287536621,
+        "y": 28.205535888671875,
+        "z": 27.624034881591797
+    },
+    "apLumMix": 0.4099999964237213,
+    "cloudMap": {
+        "procedural": {
+            "parameters": {
+                "coverageGain": {
+                    "range": {
+                        "z": 0.8899999856948853,
+                        "w": 0.11999999731779099
+                    }
+                }
+            }
+        }
+    },
+    "sunDiskRad": 0.0659734457731247,
+    "masserColor": {
+        "x": 0.30000001192092896,
+        "y": 0.18000000715255737,
+        "z": 0.18000000715255737
+    },
+    "secundaColor": {
+        "x": 0.08104442805051804,
+        "y": 0.10130546987056732,
+        "z": 0.10130546987056732
+    },
+    "skyStaticsBrightness": 0.44999998807907104
+}

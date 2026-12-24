@@ -3464,7 +3464,8 @@ namespace Util
 		const float on = Anim::Approach(id, *enabled ? 1.0f : 0.0f, Constants::ANIM_TOGGLE_RATE, *enabled ? 1.0f : 0.0f);
 		const float hover = Anim::Approach(id + 1, hovered ? 1.0f : 0.0f, Constants::ANIM_HOVER_RATE, 0.0f);
 		const ImVec2 min = ImGui::GetItemRectMin();
-		Auralis::Pill(ImGui::GetWindowDrawList(), min, ImVec2(min.x + toggleSize.x, min.y + toggleSize.y), on, hover, false);
+		const float radius = toggleSize.y * 0.5f;
+		Auralis::Moon(ImGui::GetWindowDrawList(), ImVec2(min.x + toggleSize.x - radius - 2.0f, min.y + radius), radius, on, hover);
 
 		return clicked;
 	}

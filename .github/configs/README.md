@@ -12,20 +12,20 @@ These configuration files can be regenerated using the `generate-shader-configs.
 
 1. A valid Skyrim Special Edition installation
 2. The [hlslkit](https://github.com/alandtse/hlslkit) package installed (`pip install hlslkit`)
-3. Bottled Shaders to be run once with specific settings to generate the required log data
+3. Auralis to be run once with specific settings to generate the required log data
 
 ### Prerequisites
 
-Before running the generation script, you must run Skyrim SE **once** with the following Bottled Shaders settings:
+Before running the generation script, you must run Skyrim SE **once** with the following Auralis settings:
 
-1. **Set Debug Log Level**: In the Bottled Shaders menu, set the log level to "Debug" or "Trace"
+1. **Set Debug Log Level**: In the Auralis menu, set the log level to "Debug" or "Trace"
 2. **Clear Disk Cache**: Clear the shader disk cache before running
 3. **Enable Disk Cache**: Ensure disk cache is enabled and will be saved
 4. **Run the Game**: Launch and wait for compilation to complete to generate shader compilation logs
 
 The required log file will be created at:
 
-- **Skyrim SE**: `%USERPROFILE%\Documents\My Games\Skyrim Special Edition\SKSE\BottledShaders.log`
+- **Skyrim SE**: `%USERPROFILE%\Documents\My Games\Skyrim Special Edition\SKSE\Auralis.log`
 
 ### Running the Script
 
@@ -50,7 +50,7 @@ The script will:
 You can also generate the files manually using hlslkit:
 
 ```bash
-hlslkit-generate --log "%USERPROFILE%\Documents\My Games\Skyrim Special Edition\SKSE\BottledShaders.log" --output .\.github\configs\shader-validation.yaml
+hlslkit-generate --log "%USERPROFILE%\Documents\My Games\Skyrim Special Edition\SKSE\Auralis.log" --output .\.github\configs\shader-validation.yaml
 ```
 
 ## Usage in CI/CD

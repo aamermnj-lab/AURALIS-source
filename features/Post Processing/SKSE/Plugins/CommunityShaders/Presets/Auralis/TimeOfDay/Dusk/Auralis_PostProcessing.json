@@ -1,0 +1,40 @@
+{
+    "_feature": "PostProcessing",
+    "_metadata": {
+        "description": "PostProcessing scene settings overwrite (Time of Day - Dusk)"
+    },
+    "COD Bloom": {
+        "settings": {
+            "Threshold": -4.349999904632568
+        }
+    },
+    "Color Grading and Tone Mapping": {
+        "settings": {
+            "inOutGamma": {
+                "w": 1.2710000276565552,
+                "z": 1.1519999504089355
+            },
+            "oklchSaturation": {
+                "x": 1.225000023841858,
+                "y": 0.7789999842643738
+            },
+            "oklchColorMixer": {
+                "2": {
+                    "x": 0.14900000393390656,
+                    "y": 0.5609999895095825
+                },
+                "1": {
+                    "x": -0.11699999868869781
+                },
+                "4": {
+                    "x": 0.22300000488758087,
+                    "z": 0.6330000162124634
+                },
+                "0": {
+                    "x": 0.28700000047683716,
+                    "y": 0.8009999990463257
+                }
+            }
+        }
+    }
+}

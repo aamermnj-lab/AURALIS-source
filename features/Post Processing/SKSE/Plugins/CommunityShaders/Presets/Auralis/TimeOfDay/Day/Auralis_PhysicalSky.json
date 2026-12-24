@@ -1,0 +1,22 @@
+{
+    "_feature": "PhysicalSky",
+    "_metadata": {
+        "description": "PhysicalSky scene settings overwrite (Time of Day - Day)"
+    },
+    "vanillaMix": 0.0,
+    "cloudLayer": {
+        "low": {
+            "bottomSpreadScale": 0.8169999718666077,
+            "bottomSpreadHeight": 0.30300000309944153,
+            "bottomSoftness": 0.019999999552965164,
+            "bottomSoftnessHeight": 0.6800000071525574,
+            "topExpansionScale": 1.0,
+            "densityScale": 0.07599999755620956
+        }
+    },
+    "sunlightColor": {
+        "x": 12.461369514465332,
+        "y": 12.08752727508545,
+        "z": 11.838299751281738
+    }
+}

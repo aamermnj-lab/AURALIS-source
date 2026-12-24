@@ -6,6 +6,7 @@
 #include "Globals.h"
 #include "I18n/I18n.h"
 #include "Menu.h"
+#include "Menu/AuralisArt.h"
 #include "Menu/SettingsTabRenderer.h"
 #include "State.h"
 #include "Utils/VectorIcons.h"
@@ -52,20 +53,17 @@ void SetupRenderer::RenderFirstTimeSetupDialog()
 
 	auto menu = Menu::GetSingleton();
 
-	// Bottle logo as a faint watermark behind the dialog copy
-	{
+	if (const auto& logo = Auralis::Sun(); logo.texture) {
 		const ImVec2 windowPos = ImGui::GetWindowPos();
 		const ImVec2 windowSize = ImGui::GetWindowSize();
 		const float logoHeight = LOGO_WATERMARK_HEIGHT * uiScale;
-		const float logoWidth = logoHeight * Util::Icons::kBottleAspect;
+		const float logoWidth = logoHeight * logo.size.x / logo.size.y;
 
 		ImVec4 watermarkColor = menu->GetSettings().Theme.Palette.Text;
 		watermarkColor.w = WATERMARK_ALPHA;
 
-		Util::Icons::DrawBottle(ImGui::GetWindowDrawList(),
-			ImVec2(windowPos.x + (windowSize.x - logoWidth) * 0.5f, windowPos.y + (windowSize.y - logoHeight) * 0.5f),
-			logoHeight,
-			ImGui::GetColorU32(watermarkColor));
+		const ImVec2 at(windowPos.x + (windowSize.x - logoWidth) * 0.5f, windowPos.y + (windowSize.y - logoHeight) * 0.5f);
+		ImGui::GetWindowDrawList()->AddImage(logo.texture, at, ImVec2(at.x + logoWidth, at.y + logoHeight), ImVec2(0, 0), ImVec2(1, 1), ImGui::GetColorU32(watermarkColor));
 	}
 
 	// Center all content
@@ -170,13 +168,13 @@ void SetupRenderer::RenderFirstTimeSetupDialog()
 	{
 		auto& csEditorKey = menu->GetSettings().CSEditorToggleKey;
 		if (csEditorKey.empty()) {
-			const char* warnText = T("menu.setup.cs_editor_unbound", "CS Editor hotkey unbound - chosen key uses Shift");
+			const char* warnText = T("menu.setup.cs_editor_unbound", "Auralis Editor hotkey unbound - chosen key uses Shift");
 			centerText(warnText);
 			Util::Text::Warning("%s", warnText);
 		} else {
 			std::string infoStr = I18n::GetSingleton()->Format("menu.setup.cs_editor_will_be",
 				{ { "key", Util::Input::KeyIdToString(csEditorKey) } },
-				"CS Editor hotkey will be: {key}");
+				"Auralis Editor hotkey will be: {key}");
 			centerText(infoStr.c_str());
 			ImGui::TextDisabled("%s", infoStr.c_str());
 		}

@@ -1,4 +1,5 @@
 #include "ParticleSim.h"
+#include "BloodyWater.h"  // Diablo edit
 
 #include "Deferred.h"
 #include "Features/CloudShadows.h"
@@ -2191,7 +2192,7 @@ void ParticleSim::BuildHitEvents(const RE::NiPoint3& a_cameraPosition, float a_d
 
 void ParticleSim::QueueDeath(RE::ActorHandle a_actor)
 {
-	if (!loaded || !settings.Enabled || !settings.BloodInWater)
+	if (!loaded || !settings.Enabled || !settings.BloodInWater || globals::features::bloodyWater.OwnsBodies())  // Diablo edit
 		return;
 	std::scoped_lock lock(hitMutex);
 	if (pendingDeaths.size() < kMaxPendingHits)

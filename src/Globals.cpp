@@ -33,6 +33,8 @@
 #include "Features/LinearLighting.h"
 #include "Features/NightEye.h"
 #include "Features/ColoredFires.h"  // Diablo edit
+#include "Features/BloodyWater.h"  // Diablo edit
+#include "Features/ShadowBudget.h"  // Diablo edit
 #include "Features/ParticleSim.h"
 #include "Features/PerformanceOverlay.h"
 #include "Features/PhysicalSky.h"
@@ -153,6 +155,8 @@ namespace globals
 		HairBacklighting hairBacklighting{};
 		NightEye nightEye{};
 		ColoredFires coloredFires{};  // Diablo edit
+		ShadowBudget shadowBudget{};  // Diablo edit
+		BloodyWater bloodyWater{};  // Diablo edit
 		FurShells furShells{};
 		DetailMaps detailMaps{};
 		LandscapeSeams landscapeSeams{};

@@ -1,0 +1,41 @@
+{
+    "_feature": "PostProcessing",
+    "_metadata": {
+        "description": "PostProcessing scene settings overwrite (Time of Day - Sunset)"
+    },
+    "COD Bloom": {
+        "settings": {
+            "Threshold": 0.7699999809265137
+        }
+    },
+    "Color Grading and Tone Mapping": {
+        "settings": {
+            "inOutGamma": {
+                "w": 1.534999966621399,
+                "z": 0.8159999847412109
+            },
+            "oklchSaturation": {
+                "x": 1.2309999465942383,
+                "y": 0.6589999794960022,
+                "z": 0.0689999982714653
+            },
+            "oklchColorMixer": {
+                "1": {
+                    "x": 0.3619999885559082,
+                    "y": 2.0290000438690186,
+                    "z": -0.26100000739097595
+                },
+                "2": {
+                    "y": 0.8320000171661377,
+                    "x": 0.2549999952316284,
+                    "z": -0.4410000145435333
+                },
+                "4": {
+                    "x": 1.0,
+                    "y": 0.9679999947547913,
+                    "z": -0.40400001406669617
+                }
+            }
+        }
+    }
+}

@@ -33,6 +33,8 @@
 #include "Features/LinearLighting.h"
 #include "Features/NightEye.h"
 #include "Features/ColoredFires.h"  // Diablo edit
+#include "Features/BloodyWater.h"  // Diablo edit
+#include "Features/ShadowBudget.h"  // Diablo edit
 #include "Features/ParticleSim.h"
 #include "Features/PerformanceOverlay.h"
 #include "Features/PhysicalSky.h"
@@ -285,6 +287,8 @@ const std::vector<Feature*>& Feature::GetFeatureList()
 		&globals::features::hairBacklighting,
 		&globals::features::nightEye,
 		&globals::features::coloredFires,  // Diablo edit
+		&globals::features::shadowBudget,  // Diablo edit
+		&globals::features::bloodyWater,  // Diablo edit
 		&globals::features::furShells,
 		&globals::features::detailMaps,
 		&globals::features::landscapeSeams,

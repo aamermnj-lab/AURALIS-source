@@ -1,0 +1,8 @@
+{
+    "_feature": "Skylighting",
+    "_metadata": {
+        "description": "Skylighting scene settings overwrite (Time of Day - Day)"
+    },
+    "MinDiffuseVisibility": 0.3199999928474426,
+    "MinSpecularVisibility": 0.33000001311302185
+}

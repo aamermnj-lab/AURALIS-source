@@ -6,6 +6,7 @@
 namespace Auralis
 {
 	const Picture& Logo();
+	const Picture& Sun();
 	const Picture& HeaderName();
 	const Picture& HomeName();
 	const Picture& AboutPicture();

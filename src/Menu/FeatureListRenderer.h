@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "Feature.h"
+#include "Menu/AuralisSkin.h"
 #include "Menu/Icons/helpers/IconFonts.h"
 
 /**
@@ -61,9 +62,7 @@ namespace FeatureListFilter
 /**
  * @brief Renders the feature navigation and the settings page of the main menu.
  *
- * Wide windows show a searchable, categorized navigation column beside the page.
- * Narrow windows (such as the side panel layout) collapse the navigation into a
- * popup opened from a location bar above the page.
+ * Groups sit on the orbit around the sun, the rows of the picked group beside it, the page to their right.
  */
 class FeatureListRenderer
 {
@@ -77,28 +76,19 @@ public:
 		std::string description;
 	};
 
-	/** @brief Represents a collapsible category header in the feature list. */
-	struct CategoryHeader
-	{
-		std::string name;
-		std::string label;
-		int count = 0;
-		bool expanded = true;
-	};
-
 	struct PinnedFeature
 	{
 		Feature* feature = nullptr;
 	};
 
 	/** @brief Variant type representing any entry in the menu list. */
-	using MenuFuncInfo = std::variant<BuiltInMenu, std::string, CategoryHeader, Feature*, PinnedFeature>;
+	using MenuFuncInfo = std::variant<BuiltInMenu, Feature*, PinnedFeature>;
 
 	/** @brief Main-menu state the list and settings panel read and report back, passed in by Menu each frame. */
 	struct Hooks
 	{
 		/// In: moves the selection to the previous (< 0) or next (> 0) feature in the visible list, skipping
-		/// category headers, labels and built-in pages. Reset to 0 once applied.
+		/// built-in pages. Reset to 0 once applied.
 		int featureStep = 0;
 		/// Called with the feature whose page is about to be drawn this frame, before its header.
 		std::function<void(Feature*)> onFeatureShown;
@@ -115,10 +105,8 @@ public:
 	 * @param focusSearch Request to move keyboard focus into the search box; cleared once handled.
 	 * @param pendingFeatureSelection Feature short name or page ID (MenuPageIds) to auto-select; a page display
 	 *        name is accepted as a fallback. Cleared after processing.
-	 * @param categoryExpansionStates Map of category name to expanded/collapsed state.
 	 * @param drawGeneralSettings Callback that renders the General settings page content.
 	 * @param drawAdvancedSettings Callback that renders the Advanced settings page content.
-	 * @param reservedBottomHeight Height left free below the list for the status bar.
 	 * @param hooks Requests from the menu and callbacks into it; requests are reset once applied.
 	 */
 	static void RenderFeatureList(
@@ -126,10 +114,8 @@ public:
 		std::string& featureSearch,
 		bool& focusSearch,
 		std::string& pendingFeatureSelection,
-		std::map<std::string, bool>& categoryExpansionStates,
 		const std::function<void()>& drawGeneralSettings,
 		const std::function<void()>& drawAdvancedSettings,
-		float reservedBottomHeight,
 		Hooks& hooks);
 
 	/**
@@ -216,26 +202,15 @@ public:
 	static void RenderSortPopup(const char* popupId);
 
 private:
-	struct ListMenuVisitor
+	struct ListRows
 	{
-		size_t listId;
-		size_t& selectedMenuRef;
-		std::map<std::string, bool>& categoryExpansionStates;
-		const std::string& currentKey;
-		bool selectOnNav;
-		bool& selectionMade;
 		const Hooks& hooks;
 
-		void operator()(const BuiltInMenu& menu);
-		void operator()(const std::string& label);
-		void operator()(const CategoryHeader& header);
-		void operator()(Feature* feat);
-		void operator()(const PinnedFeature& pinned);
+		/** @brief One row of the list; true when it was picked. */
+		bool PageRow(const BuiltInMenu& menu, bool selected);
+		bool FeatureRow(Feature* feat, bool selected, bool inPinnedSection);
 
 	private:
-		/** @brief Marks this entry as selected, recording both its index and its stable key. */
-		void Select(const std::string& entryKey);
-		void DrawFeatureRow(Feature* feat, bool inPinnedSection);
 		/** @brief Right-click menu of a feature row: pin, restore defaults, load at boot, copy name. */
 		void RenderRowContextMenu(Feature* feat) const;
 	};
@@ -246,8 +221,6 @@ private:
 			pendingFeatureSelection(pendingFeatureSelectionRef), hooks(hooksRef) {}
 
 		void operator()(const BuiltInMenu& menu);
-		void operator()(const std::string&);
-		void operator()(const CategoryHeader&);
 		void operator()(Feature* feat);
 		void operator()(const PinnedFeature& pinned);
 
@@ -269,16 +242,14 @@ private:
 	};
 
 	static std::vector<MenuFuncInfo> BuildMenuList(
-		const std::string& featureSearch,
-		std::map<std::string, bool>& categoryExpansionStates,
 		const std::function<void()>& drawGeneralSettings,
 		const std::function<void()>& drawAdvancedSettings);
 
 	/**
 	 * @brief Re-derives the selected index from the stable selection key.
 	 *
-	 * The menu list is rebuilt every frame, so collapsing a category above the
-	 * selection would otherwise shift the index onto a different entry.
+	 * The menu list is rebuilt every frame, so entries that come and go would
+	 * otherwise shift the index onto a different entry.
 	 */
 	static void ResolveSelectionFromKey(
 		const std::vector<MenuFuncInfo>& menuList,
@@ -292,36 +263,12 @@ private:
 	/** @brief True when the named feature belongs to the Utility category. */
 	static bool IsUtilityFeature(const std::string& shortName);
 
-	static bool RenderNavigation(
+	static void RenderNavigation(
+		const Auralis::Shell& shell,
 		const std::vector<MenuFuncInfo>& menuList,
 		size_t& selectedMenu,
 		std::string& featureSearch,
 		bool& focusSearch,
-		std::map<std::string, bool>& categoryExpansionStates,
-		bool inPopup,
-		const Hooks& hooks);
-
-	static void RenderNavigatorBar(
-		const std::vector<MenuFuncInfo>& menuList,
-		size_t& selectedMenu,
-		std::string& featureSearch,
-		bool& focusSearch,
-		std::map<std::string, bool>& categoryExpansionStates,
-		const Hooks& hooks);
-
-	/**
-	 * @brief Draws the page at full width with the navigation as a drawer sliding over its left edge (Auto-hide Feature List).
-	 *
-	 * The drawer opens after the cursor rests on the left edge, stays while the cursor, a focused field or a popup is
-	 * in it, and closes shortly after they leave. Its slide is time-based, so it looks the same at any frame rate.
-	 */
-	static void RenderAutoHidePane(
-		const std::vector<MenuFuncInfo>& menuList,
-		size_t& selectedMenu,
-		std::string& featureSearch,
-		bool& focusSearch,
-		std::string& pendingFeatureSelection,
-		std::map<std::string, bool>& categoryExpansionStates,
 		const Hooks& hooks);
 
 	static void RenderRightColumn(

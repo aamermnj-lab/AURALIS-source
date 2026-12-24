@@ -11,6 +11,7 @@
 #include "I18n/I18n.h"
 #include "IconsTabler.h"
 #include "Menu.h"
+#include "Menu/AuralisArt.h"
 #include "Menu/FeatureListRenderer.h"
 #include "Menu/Icons/helpers/IconFonts.h"
 #include "Menu/MenuIcons.h"
@@ -262,13 +263,17 @@ namespace
 		return accent;
 	}
 
-	/** @brief The bottle logo in the theme's accent, in a square: the theme's icon, marking it as one CS ships. */
+	/** @brief The AURALIS sun in the theme's accent, in a square. */
 	void DrawThemeLogo(const ThemeManager::ThemeInfo& info, float size)
 	{
 		ImGui::Dummy(ImVec2(size, size));
 		const ImVec2 min = ImGui::GetItemRectMin();
-		const float width = size * Util::Icons::kBottleAspect;
-		Util::Icons::DrawBottle(ImGui::GetWindowDrawList(), ImVec2(min.x + (size - width) * 0.5f, min.y), size, ImGui::GetColorU32(ThemeAccent(info)));
+		const auto& logo = Auralis::Logo();
+		if (!logo.texture)
+			return;
+		const float width = size * logo.size.x / logo.size.y;
+		const float x = min.x + (size - width) * 0.5f;
+		ImGui::GetWindowDrawList()->AddImage(logo.texture, ImVec2(x, min.y), ImVec2(x + width, min.y + size), ImVec2(0, 0), ImVec2(1, 1), ImGui::GetColorU32(ThemeAccent(info)));
 	}
 
 	/** @brief Circular translucent arrow button centered on center; returns true when clicked. */
@@ -494,12 +499,12 @@ void PresetsPageRenderer::RenderToolbar()
 
 void PresetsPageRenderer::DrawOpenCSEditorButton(const char* id)
 {
-	const char* title = T("menu.presets.open_cs_editor", "CS Editor");
+	const char* title = T("menu.presets.open_cs_editor", "Auralis Editor");
 	const Icons::GlyphRef brush = Icons::TI(MenuIcons::kCSEditor);
 	BrowserUI::RightAlign(Util::MeasureLabeledButton(brush, title));
 	if (Util::LabeledButton(id, brush, title))
 		CSEditor::OpenEditorWindow();
-	Util::AddTooltip(T("menu.presets.open_cs_editor_tooltip", "Open the CS Editor for weather, lighting, and scene editing."));
+	Util::AddTooltip(T("menu.presets.open_cs_editor_tooltip", "Open the Auralis Editor for weather, lighting, and scene editing."));
 }
 
 void PresetsPageRenderer::RenderBaselineOrder()

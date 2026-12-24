@@ -2,8 +2,8 @@
     "name": "Auralis",
     "author": "Diablo",
     "type": "Baseline",
-    "version": "1.1.0",
-    "description": "Auralis, the stock look of the AURALIS fork: post processing, lighting, sky, fog, water and weather.",
+    "version": "1.2.0",
+    "description": "Auralis, the stock look of the AURALIS fork: post processing, lighting, sky, fog, water, weather and time of day.",
     "requiredFeatures": [
         "PostProcessing"
     ]

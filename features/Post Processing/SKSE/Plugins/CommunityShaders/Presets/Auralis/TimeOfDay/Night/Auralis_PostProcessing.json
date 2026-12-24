@@ -1,0 +1,35 @@
+{
+    "_feature": "PostProcessing",
+    "_metadata": {
+        "description": "PostProcessing scene settings overwrite (Time of Day - Night)"
+    },
+    "Color Grading and Tone Mapping": {
+        "settings": {
+            "inOutGamma": {
+                "w": 2.052999973297119,
+                "z": 1.1039999723434448
+            },
+            "oklchSaturation": {
+                "x": 1.61899995803833,
+                "y": 0.47600001096725464
+            },
+            "oklchColorMixer": {
+                "2": {
+                    "x": 0.14900000393390656,
+                    "y": 0.609000027179718,
+                    "z": -0.3140000104904175
+                },
+                "5": {
+                    "x": -0.7870000004768372,
+                    "y": 0.9120000004768372,
+                    "z": -0.28200000524520874
+                },
+                "0": {
+                    "x": 1.0,
+                    "y": 0.0,
+                    "z": -0.23999999463558197
+                }
+            }
+        }
+    }
+}

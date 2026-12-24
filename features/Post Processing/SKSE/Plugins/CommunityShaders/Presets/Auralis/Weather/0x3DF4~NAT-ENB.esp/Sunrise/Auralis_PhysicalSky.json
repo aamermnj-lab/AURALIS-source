@@ -1,0 +1,13 @@
+{
+    "_feature": "PhysicalSky",
+    "_metadata": {
+        "description": "PhysicalSky scene settings overwrite (Weather - Sunrise)",
+        "timeOfDayEnabled": true
+    },
+    "sunlightColor": {
+        "x": 21.282485961914062,
+        "y": 20.64401626586914,
+        "z": 20.218368530273438
+    },
+    "sunDiskRad": 0.04345870018005371
+}

@@ -9,7 +9,7 @@ namespace ExternalEmittance
 	using ShaderPropertyFlag = RE::BSShaderProperty::EShaderPropertyFlag;
 	static constexpr auto ExternalEmittanceFlag = ShaderPropertyFlag::kExternalEmittance;
 	static constexpr auto SuppressionDescriptor = static_cast<std::uint32_t>(State::ExtraShaderDescriptors::SuppressExternalEmittance);
-	static const RE::BSFixedString AuthoredOwnEmitTag{ "BottledShadersExternalOwnEmit" };
+	static const RE::BSFixedString AuthoredOwnEmitTag{ "AuralisExternalOwnEmit" };
 
 	void RecordOwnEmit(const RE::BSShaderProperty& a_property, RE::BSGeometry* a_geometry)
 	{

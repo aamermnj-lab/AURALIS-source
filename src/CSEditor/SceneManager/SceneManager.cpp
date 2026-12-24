@@ -422,13 +422,13 @@ namespace
 				T("feature.scene_manager.open_editor", "Open Scene Manager")))
 			SceneSettingsUI::OpenSceneManagerPage();
 		Util::AddTooltip(T("feature.scene_manager.open_editor_tooltip",
-			"Open the CS Editor's Scene Manager page, to author time of day and interior settings."));
+			"Open the Auralis Editor's Scene Manager page, to author time of day and interior settings."));
 
 		ImGui::SameLine();
 		if (Util::LabeledButton("##SceneManagerOpenLocations", Icons::TI(MenuIcons::kLocations),
 				T("feature.scene_manager.open_locations", "Locations")))
 			SceneSettingsUI::OpenLocationsPage();
-		Util::AddTooltip(T("feature.scene_manager.open_locations_tooltip", "Open the CS Editor's Locations page, to add places to override."));
+		Util::AddTooltip(T("feature.scene_manager.open_locations_tooltip", "Open the Auralis Editor's Locations page, to add places to override."));
 
 		ImGui::SameLine();
 		{
@@ -453,7 +453,7 @@ namespace
 			ImGui::SameLine();
 		} else {
 			Util::Text::WrappedDisabled("%s",
-				T("feature.scene_manager.not_in_game", "Load a save to see what applies here and to open the CS Editor."));
+				T("feature.scene_manager.not_in_game", "Load a save to see what applies here and to open the Auralis Editor."));
 		}
 		PresetsPageRenderer::DrawOpenButton("##SceneManagerOpenPresets",
 			T("feature.scene_manager.open_presets_tooltip", "Apply scene presets on the Presets page."));
@@ -515,7 +515,7 @@ void SceneManager::DrawSettings()
 		T("feature.scene_manager.location_transition", "Location Transition"), "%.1f s", ImGuiSliderFlags_Logarithmic,
 		T("feature.scene_manager.location_transition_tooltip",
 			"Seconds location overrides take to ease in and out when you move between places.\n"
-			"A single setting can override this from its own transition field in the CS Editor.\n"
+			"A single setting can override this from its own transition field in the Auralis Editor.\n"
 			"The active preset supplies this until you set your own."),
 		T("feature.scene_manager.location_transition_reset", "Reset##LocationTransition"));
 	drawTransitionControl(TransitionControl::WeatherScale,
