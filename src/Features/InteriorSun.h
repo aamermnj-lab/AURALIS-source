@@ -1,0 +1,206 @@
+﻿#pragma once
+#include "InteriorSun/Settings.h"
+#include "ShaderCache.h"
+
+struct InteriorSun : Feature
+{
+public:
+	virtual inline std::string GetName() override { return "Interior Sun"; }
+	virtual std::string GetDisplayName() override { return T("feature.interior_sun.name", "Interior Sun"); }
+	virtual inline std::string GetShortName() override { return "InteriorSun"; }
+	virtual std::string_view GetCategory() const override { return FeatureCategories::kLighting; }
+	virtual std::pair<std::string, std::vector<std::string>> GetFeatureSummary() override
+	{
+		return { T("feature.interior_sun.description", "Allows for the sun and moon to cast light and shadows into interior spaces."),
+			{ T("feature.interior_sun.key_feature_1", "Functions only for explicitly enabled interiors"),
+				T("feature.interior_sun.key_feature_2", "Utilizes existing sun, moon, and weather systems"),
+				T("feature.interior_sun.key_feature_3", "Includes an option to force double-sided rendering for unprepared interiors"),
+				T("feature.interior_sun.key_feature_4", "Fixes geometry culling issues that cause light leakage") } };
+	};
+
+	/** @brief Draws the ImGui settings UI for Interior Sun configuration. */
+	virtual void DrawSettings() override;
+	bool HasDebugSection() const override { return true; }
+	/** Shows the interior shadow map with admitted openings highlighted. */
+	void DrawDebugSection() override;
+	/** Releases preview resources after the last frame that displays them. */
+	void Reset() override;
+	virtual void LoadSettings(json& o_json) override;
+	virtual void SaveSettings(json& o_json) override;
+	virtual void RestoreDefaultSettings() override;
+	virtual void PostPostLoad() override;
+	/** @brief Updates the interior sun state based on the current cell during the early prepass. */
+	virtual void EarlyPrepass() override;
+	bool WantsPreShadowMapsHook() const override { return true; }
+	void PreShadowMaps() override;
+	bool WantsPostShadowMapsHook() const override { return true; }
+	void PostShadowMaps() override;
+	bool WantsDrawHook() const override { return true; }
+	void OnDraw() override;
+	bool WantsRenderPassSkipHook() const override { return true; }
+	bool ShouldSkipRenderPass(const RE::BSRenderPass* pass) override;
+	void ClearShaderCache() override;
+	void OnShaderSourceChanged(const std::filesystem::path& path) override;
+	void OnSceneTransitionReset(bool opening) override;
+
+	/** @brief Registers the menu open/close event handler for tracking main menu state. */
+	virtual void DataLoaded() override
+	{
+		MenuOpenCloseEventHandler::Register();
+		LoadWindowTextures();
+	}
+
+	using Settings = InteriorSunSettings;
+
+	Settings settings;
+
+	std::atomic<bool> isInteriorWithSun = false;
+	std::atomic<bool> drawsIntoSunCascades = false;
+	std::atomic<bool> cullsToWindowShafts = false;
+
+	/** @brief Hook that intercepts world space queries to enable/disable interior sun based on cell flags. */
+	struct GetWorldSpace
+	{
+		static RE::TESWorldSpace* thunk(RE::TES* tes);
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+
+	/** @brief Hook that overrides directional shadow light culling to include rooms visible from the sun direction. */
+	struct DirShadowLightCulling
+	{
+		static void thunk(RE::BSShadowDirectionalLight* dirLight, RE::BSTArray<RE::BSTArray<RE::NiPointer<RE::NiAVObject>>>& jobArrays, RE::BSTArray<RE::NiPointer<RE::NiAVObject>>& nodes);
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+
+	/** @brief Hook that updates the raster cull mode before each render pass to support double-sided rendering. */
+	struct BSBatchRenderer_RenderPassImmediately
+	{
+		static void thunk(RE::BSRenderPass* a_pass, uint32_t a_technique, bool a_alphaTest, uint32_t a_renderFlags);
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+
+	/**
+	 * @brief Conditionally disables backface culling for shadow rendering in interior sun cells.
+	 * @param pass The current render pass being processed.
+	 * @param technique The shader technique flags for the pass.
+	 */
+	void UpdateRasterStateCullMode(const RE::BSRenderPass* pass, const uint32_t technique) const
+	{
+		if (isInteriorWithSun && settings.ForceDoubleSidedRendering && technique & static_cast<uint32_t>(SIE::ShaderCache::UtilityShaderFlags::RenderShadowmap)) {
+			const auto flags = pass->shaderProperty->flags;
+			const auto renderTwoSided = flags.all(RE::BSShaderProperty::EShaderPropertyFlag::kTwoSided) || flags.none(RE::BSShaderProperty::EShaderPropertyFlag::kAssumeShadowmask, RE::BSShaderProperty::EShaderPropertyFlag::kSkinned);
+			if (renderTwoSided && *rasterStateCullMode != 0) {
+				*rasterStateCullMode = 0;
+				globals::game::stateUpdateFlags->set(RE::BSGraphics::DIRTY_RASTER_CULL_MODE);
+			} else if (!renderTwoSided && *rasterStateCullMode != RE::BSGraphics::RasterStateCullMode::RASTER_STATE_CULL_MODE_BACK) {
+				*rasterStateCullMode = RE::BSGraphics::RasterStateCullMode::RASTER_STATE_CULL_MODE_BACK;
+				globals::game::stateUpdateFlags->set(RE::BSGraphics::DIRTY_RASTER_CULL_MODE);
+			}
+		}
+	}
+
+	/** @brief Event handler that resets interior sun state when the main menu opens. */
+	class MenuOpenCloseEventHandler : public RE::BSTEventSink<RE::MenuOpenCloseEvent>
+	{
+	public:
+		/** @brief Processes menu open/close events to reset interior sun state on main menu. */
+		virtual RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent* a_event, RE::BSTEventSource<RE::MenuOpenCloseEvent>*);
+
+		/** @brief Registers the singleton event handler with the UI event source. */
+		static bool Register()
+		{
+			static MenuOpenCloseEventHandler singleton;
+			auto ui = globals::game::ui;
+			if (!ui) {
+				logger::error("UI event source not found");
+				return false;
+			}
+			ui->GetEventSource<RE::MenuOpenCloseEvent>()->AddEventSink(&singleton);
+
+			logger::info("Registered {}", typeid(singleton).name());
+			return true;
+		}
+	};
+
+	/**
+	 * @brief Checks whether a cell is an interior with sunlight shadow flags enabled.
+	 * @param cell The cell to check.
+	 * @return True if the cell is an interior configured for sun and sky lighting with sunlight shadows.
+	 */
+	static bool IsInteriorWithSun(const RE::TESObjectCELL* cell);
+	/** @brief Returns whether this feature is loaded and the current cell has interior sun enabled. */
+	bool IsActiveInteriorSun() const { return loaded && isInteriorWithSun.load(); }
+	/** @brief Returns whether window shadows rewrite the sun cascades this frame, so nothing may reuse an earlier cascade. */
+	bool DrawsIntoSunCascades() const { return loaded && drawsIntoSunCascades.load(std::memory_order_relaxed); }
+	/** @brief Returns whether the cascades only hold depth behind mapped window panes, so casters away from every pane's light shaft can be skipped. */
+	bool CullsToWindowShafts() const { return loaded && !settings.DetectOpenings && cullsToWindowShafts.load(std::memory_order_relaxed); }
+	/**
+	 * @brief Tests a sun shadow caster against the light shafts of the mapped window panes.
+	 * @param camera The cascade camera the caster is being registered for.
+	 * @param object The caster being registered.
+	 * @return True when the caster's bound misses every pane's shaft along the sun direction.
+	 */
+	bool IsOutsideWindowShafts(const RE::NiCamera* camera, RE::NiAVObject* object) const;
+	/**
+	 * @brief Window entry maps drawn into this frame's sun cascades, as the lighting shaders read them.
+	 * @param entries Receives the near, far and distant entry maps, null where a cascade has none.
+	 */
+	void GetWindowEntries(ID3D11ShaderResourceView* (&entries)[3]) const;
+	/** @brief Surface directional-light multiplier for the current cell. */
+	float GetDirectionalIntensity() const { return settings.GetDirectionalIntensity(IsActiveInteriorSun()); }
+	/** @brief Directional scattering multiplier for the current cell. */
+	float GetVolumetricIntensity() const { return settings.GetVolumetricIntensity(IsActiveInteriorSun()); }
+	virtual bool IsCore() const override { return true; };
+
+private:
+	std::atomic<bool> windowShadersChanged{ false };
+	struct StartShadowCamera
+	{
+		static void thunk(RE::BSShaderAccumulator* accumulator, RE::NiCamera* camera);
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+	void LoadWindowTextures();
+	void ExtendOpeningDepth(RE::TESObjectCELL* cell, RE::BSShadowDirectionalLight& light);
+	void StabilizeCascades(RE::BSShadowDirectionalLight& light);
+	void InstallWindowGlowHooks();
+
+	enum class CellFlagExt : uint16_t
+	{
+		kSunlightShadows = 1 << 15,
+	};
+
+	float* gShadowDistance = nullptr;
+	float* gInteriorShadowDistance = nullptr;
+	uint32_t* rasterStateCullMode = nullptr;
+
+	RE::TESObjectCELL* currentCell = nullptr;
+	RE::NiPointer<RE::BSPortalGraph> currentPortalGraph = nullptr;
+
+	struct StableCascade
+	{
+		float angle = 0.0f;
+		float halfX = 0.0f;
+		float halfY = 0.0f;
+		bool valid = false;
+	};
+	std::array<StableCascade, 4> stableCascades{};
+
+	bool arraysCleared = true;
+	RE::BSTArray<RE::NiPointer<RE::NiAVObject>> currentCellRoomsAndPortals = {};
+	RE::BSTArray<RE::BSTArray<RE::NiPointer<RE::NiAVObject>>> replacementJobArrays = {};
+	eastl::hash_set<RE::NiAVObject*> addedSet = {};
+
+	static RE::TESWorldSpace* enableInteriorSun;
+	static RE::TESWorldSpace* disableInteriorSun;
+
+	void ClearArrays();
+
+	void InitialiseOnNewCell(const RE::NiPointer<RE::BSPortalGraph>& portalGraph);
+
+	bool IsInSunDirectionAndWithinShadowDistance(const RE::NiPointer<RE::NiAVObject>& object, const RE::NiPoint3& lightDir, const RE::NiPoint3& playerPos) const;
+
+	void PopulateReplacementJobArrays(RE::TESObjectCELL* cell, const RE::NiPointer<RE::BSPortalGraph>& portalGraph, const RE::BSShadowDirectionalLight* dirLight, RE::BSTArray<RE::BSTArray<RE::NiPointer<RE::NiAVObject>>>& jobArrays);
+
+	void ApplyInteriorShadowDistance();
+	static void SetShadowDistance(bool inInterior);
+};

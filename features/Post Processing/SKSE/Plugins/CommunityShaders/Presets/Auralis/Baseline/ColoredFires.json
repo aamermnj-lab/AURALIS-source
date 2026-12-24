@@ -1,0 +1,76 @@
+{
+    "Places": [
+        {
+            "Enabled": true,
+            "FlameBrightness": 1.3200000524520874,
+            "LightColor": [
+                0.3499999940395355,
+                0.550000011920929,
+                1.0
+            ],
+            "LightMix": 1.0,
+            "LightStrength": 1.1200000047683716,
+            "Palette": 0
+        },
+        {
+            "Enabled": true,
+            "FlameBrightness": 1.0,
+            "LightColor": [
+                0.30000001192092896,
+                0.949999988079071,
+                0.8999999761581421
+            ],
+            "LightMix": 1.0,
+            "LightStrength": 1.0,
+            "Palette": 1
+        },
+        {
+            "Enabled": true,
+            "FlameBrightness": 1.0,
+            "LightColor": [
+                0.44999998807907104,
+                1.0,
+                0.4000000059604645
+            ],
+            "LightMix": 1.0,
+            "LightStrength": 1.0,
+            "Palette": 2
+        },
+        {
+            "Enabled": true,
+            "FlameBrightness": 1.0,
+            "LightColor": [
+                0.699999988079071,
+                0.3499999940395355,
+                1.0
+            ],
+            "LightMix": 1.0,
+            "LightStrength": 1.0,
+            "Palette": 3
+        },
+        {
+            "Enabled": false,
+            "FlameBrightness": 1.0,
+            "LightColor": [
+                1.0,
+                0.25,
+                0.20000000298023224
+            ],
+            "LightMix": 1.0,
+            "LightStrength": 1.0,
+            "Palette": 4
+        },
+        {
+            "Enabled": false,
+            "FlameBrightness": 1.0,
+            "LightColor": [
+                0.8999999761581421,
+                0.949999988079071,
+                1.0
+            ],
+            "LightMix": 1.0,
+            "LightStrength": 1.0,
+            "Palette": 7
+        }
+    ]
+}

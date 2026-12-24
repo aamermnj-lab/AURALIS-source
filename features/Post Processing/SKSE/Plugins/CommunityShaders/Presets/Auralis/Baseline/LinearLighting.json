@@ -1,0 +1,9 @@
+{
+    "deferredEffectMult": 1.090000033378601,
+    "fireEffectCurve": 0.6899999976158142,
+    "fireEffectMult": 0.44999998807907104,
+    "lightSpriteEffectMult": 0.05999999865889549,
+    "otherEffectMult": 1.0099999904632568,
+    "particleEffectMult": 0.7099999785423279,
+    "pointLightMult": 0.28999999165534973
+}

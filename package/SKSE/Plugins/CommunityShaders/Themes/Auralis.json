@@ -1,0 +1,635 @@
+{
+    "DisplayName": "Auralis",
+    "Description": "AURALIS house theme. Black glass, white titles, silver blue glow.",
+    "Version": "3.0.0",
+    "Author": "Diablo",
+    "Theme": {
+        "FontSize": 0.0,
+        "FontName": "Jost/Jost-Regular.ttf",
+        "GlobalScale": 0.0,
+        "FontRoles": [
+            {
+                "Family": "Jost",
+                "Style": "Regular",
+                "File": "Jost/Jost-Regular.ttf",
+                "SizeScale": 1.0
+            },
+            {
+                "Family": "Jost",
+                "Style": "Light",
+                "File": "Jost/Jost-Light.ttf",
+                "SizeScale": 1.3
+            },
+            {
+                "Family": "Jost",
+                "Style": "SemiBold",
+                "File": "Jost/Jost-SemiBold.ttf",
+                "SizeScale": 1.0
+            },
+            {
+                "Family": "Jost",
+                "Style": "Regular",
+                "File": "Jost/Jost-Regular.ttf",
+                "SizeScale": 1.0
+            },
+            {
+                "Family": "Jost",
+                "Style": "Regular",
+                "File": "Jost/Jost-Regular.ttf",
+                "SizeScale": 0.9
+            }
+        ],
+        "UseSimplePalette": false,
+        "ShowActionIcons": true,
+        "UseMonochromeIcons": true,
+        "ShowFooter": true,
+        "CenterHeader": true,
+        "TooltipHoverDelay": 0.5,
+        "BackgroundBlurEnabled": true,
+        "Palette": {
+            "Background": [
+                0.016,
+                0.018,
+                0.024,
+                0.97
+            ],
+            "Text": [
+                0.96,
+                0.97,
+                1,
+                1
+            ],
+            "WindowBorder": [
+                0.56,
+                0.71,
+                0.87,
+                0.42
+            ],
+            "FrameBorder": [
+                0.085,
+                0.095,
+                0.115,
+                1.0
+            ],
+            "Separator": [
+                0.56,
+                0.71,
+                0.87,
+                0.32
+            ],
+            "ResizeGrip": [
+                0.56,
+                0.71,
+                0.87,
+                0.5
+            ]
+        },
+        "StatusPalette": {
+            "Disable": [
+                0.6,
+                0.6,
+                0.6,
+                1
+            ],
+            "Error": [
+                0.95,
+                0.2,
+                0.2,
+                1
+            ],
+            "Warning": [
+                1.0,
+                0.8,
+                0.22,
+                1
+            ],
+            "RestartNeeded": [
+                0.56,
+                0.71,
+                0.87,
+                1
+            ],
+            "CurrentHotkey": [
+                1,
+                1,
+                1,
+                1
+            ],
+            "SuccessColor": [
+                0.4,
+                0.85,
+                0.5,
+                1.0
+            ],
+            "InfoColor": [
+                0.56,
+                0.71,
+                0.87,
+                1
+            ]
+        },
+        "FeatureHeading": {
+            "ColorDefault": [
+                1,
+                1,
+                1,
+                1
+            ],
+            "ColorHovered": [
+                0.79,
+                0.88,
+                0.96,
+                1
+            ],
+            "MinimizedFactor": 0.7
+        },
+        "ScrollbarOpacity": {
+            "Background": 0.0,
+            "Thumb": 0.4,
+            "ThumbHovered": 0.65,
+            "ThumbActive": 0.9
+        },
+        "Style": {
+            "WindowBorderSize": 1.0,
+            "ChildBorderSize": 1.0,
+            "FrameBorderSize": 1.0,
+            "WindowPadding": [
+                12.0,
+                10.0
+            ],
+            "WindowRounding": 2.0,
+            "IndentSpacing": 10.0,
+            "FramePadding": [
+                8.0,
+                5.0
+            ],
+            "CellPadding": [
+                8.0,
+                3.0
+            ],
+            "ItemSpacing": [
+                8.0,
+                8.0
+            ],
+            "FrameRounding": 4.0,
+            "TabRounding": 3.0,
+            "ScrollbarRounding": 8.0,
+            "ScrollbarSize": 10.0,
+            "GrabRounding": 4.0,
+            "GrabMinSize": 10.0,
+            "ItemInnerSpacing": [
+                6.0,
+                4.0
+            ],
+            "ButtonTextAlign": [
+                0.5,
+                0.5
+            ],
+            "SelectableTextAlign": [
+                0.0,
+                0.0
+            ],
+            "SeparatorTextAlign": [
+                0.0,
+                0.5
+            ],
+            "SeparatorTextPadding": [
+                16.0,
+                3.0
+            ],
+            "SeparatorTextBorderSize": 1.0,
+            "WindowMinSize": [
+                32.0,
+                32.0
+            ],
+            "ChildRounding": 5.0,
+            "PopupRounding": 5.0,
+            "PopupBorderSize": 1.0,
+            "TabBorderSize": 1.0,
+            "TabBarBorderSize": 1.0,
+            "TabMinWidthForCloseButton": 0.0,
+            "ColorButtonPosition": 0,
+            "ColumnsMinSpacing": 6.0,
+            "DockingSeparatorSize": 2.0,
+            "LogSliderDeadzone": 4.0,
+            "MouseCursorScale": 1.0,
+            "TableAngledHeadersAngle": 0.611
+        },
+        "UseCustomCursor": true,
+        "Cursor": {
+            "Scale": 1.0,
+            "Types": {
+                "Arrow": {
+                    "HotspotX": 3.0,
+                    "HotspotY": 2.2
+                },
+                "TextInput": {
+                    "HotspotX": 12.0,
+                    "HotspotY": 12.0
+                },
+                "ResizeAll": {
+                    "HotspotX": 12.0,
+                    "HotspotY": 12.0
+                },
+                "ResizeNS": {
+                    "HotspotX": 12.0,
+                    "HotspotY": 12.0
+                },
+                "ResizeEW": {
+                    "HotspotX": 12.0,
+                    "HotspotY": 12.0
+                },
+                "ResizeNESW": {
+                    "HotspotX": 12.0,
+                    "HotspotY": 12.0
+                },
+                "ResizeNWSE": {
+                    "HotspotX": 12.0,
+                    "HotspotY": 12.0
+                },
+                "Hand": {
+                    "HotspotX": 10.6,
+                    "HotspotY": 2.2
+                },
+                "NotAllowed": {
+                    "HotspotX": 12.0,
+                    "HotspotY": 12.0
+                }
+            }
+        },
+        "Colors": {
+            "Text": [
+                0.96,
+                0.97,
+                1,
+                1
+            ],
+            "TextDisabled": [
+                0.58,
+                0.62,
+                0.68,
+                1
+            ],
+            "WindowBg": [
+                0.016,
+                0.018,
+                0.024,
+                0.97
+            ],
+            "ChildBg": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+            ],
+            "PopupBg": [
+                0.03,
+                0.035,
+                0.045,
+                0.98
+            ],
+            "Border": [
+                0.56,
+                0.71,
+                0.87,
+                0.42
+            ],
+            "BorderShadow": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+            ],
+            "FrameBg": [
+                0.085,
+                0.095,
+                0.115,
+                1
+            ],
+            "FrameBgHovered": [
+                0.14,
+                0.165,
+                0.2,
+                1
+            ],
+            "FrameBgActive": [
+                0.2,
+                0.24,
+                0.3,
+                1
+            ],
+            "TitleBg": [
+                0.016,
+                0.018,
+                0.024,
+                1
+            ],
+            "TitleBgActive": [
+                0.04,
+                0.046,
+                0.06,
+                1
+            ],
+            "TitleBgCollapsed": [
+                0.016,
+                0.018,
+                0.024,
+                0.85
+            ],
+            "MenuBarBg": [
+                0.03,
+                0.035,
+                0.045,
+                1
+            ],
+            "ScrollbarBg": [
+                0.016,
+                0.018,
+                0.024,
+                0
+            ],
+            "ScrollbarGrab": [
+                0.56,
+                0.71,
+                0.87,
+                1
+            ],
+            "ScrollbarGrabHovered": [
+                0.56,
+                0.71,
+                0.87,
+                1
+            ],
+            "ScrollbarGrabActive": [
+                0.79,
+                0.88,
+                0.96,
+                1
+            ],
+            "CheckMark": [
+                0.79,
+                0.88,
+                0.96,
+                1
+            ],
+            "SliderGrab": [
+                0.56,
+                0.71,
+                0.87,
+                1
+            ],
+            "SliderGrabActive": [
+                0.79,
+                0.88,
+                0.96,
+                1
+            ],
+            "Button": [
+                0.055,
+                0.065,
+                0.085,
+                1
+            ],
+            "ButtonHovered": [
+                0.16,
+                0.2,
+                0.26,
+                1
+            ],
+            "ButtonActive": [
+                0.24,
+                0.31,
+                0.39,
+                1
+            ],
+            "Header": [
+                0.56,
+                0.71,
+                0.87,
+                0.16
+            ],
+            "HeaderHovered": [
+                0.56,
+                0.71,
+                0.87,
+                0.24
+            ],
+            "HeaderActive": [
+                0.56,
+                0.71,
+                0.87,
+                0.34
+            ],
+            "Separator": [
+                0.56,
+                0.71,
+                0.87,
+                0.32
+            ],
+            "SeparatorHovered": [
+                0.56,
+                0.71,
+                0.87,
+                0.7
+            ],
+            "SeparatorActive": [
+                0.79,
+                0.88,
+                0.96,
+                1
+            ],
+            "ResizeGrip": [
+                0.56,
+                0.71,
+                0.87,
+                0.5
+            ],
+            "ResizeGripHovered": [
+                0.56,
+                0.71,
+                0.87,
+                0.9
+            ],
+            "ResizeGripActive": [
+                0.79,
+                0.88,
+                0.96,
+                1
+            ],
+            "InputTextCursor": [
+                1,
+                1,
+                1,
+                1
+            ],
+            "TabHovered": [
+                0.2,
+                0.25,
+                0.32,
+                1
+            ],
+            "Tab": [
+                0.045,
+                0.052,
+                0.068,
+                1
+            ],
+            "TabSelected": [
+                0.15,
+                0.19,
+                0.245,
+                1
+            ],
+            "TabSelectedOverline": [
+                0.56,
+                0.71,
+                0.87,
+                1
+            ],
+            "TabDimmed": [
+                0.016,
+                0.018,
+                0.024,
+                1
+            ],
+            "TabDimmedSelected": [
+                0.06,
+                0.07,
+                0.09,
+                1
+            ],
+            "TabDimmedSelectedOverline": [
+                0.56,
+                0.71,
+                0.87,
+                0.6
+            ],
+            "DockingPreview": [
+                0.56,
+                0.71,
+                0.87,
+                0.5
+            ],
+            "DockingEmptyBg": [
+                0.016,
+                0.018,
+                0.024,
+                1
+            ],
+            "PlotLines": [
+                0.56,
+                0.71,
+                0.87,
+                1
+            ],
+            "PlotLinesHovered": [
+                0.79,
+                0.88,
+                0.96,
+                1
+            ],
+            "PlotHistogram": [
+                0.4,
+                0.54,
+                0.69,
+                1
+            ],
+            "PlotHistogramHovered": [
+                0.56,
+                0.71,
+                0.87,
+                1
+            ],
+            "TableHeaderBg": [
+                0.055,
+                0.065,
+                0.085,
+                1
+            ],
+            "TableBorderStrong": [
+                0.56,
+                0.71,
+                0.87,
+                0.35
+            ],
+            "TableBorderLight": [
+                0.56,
+                0.71,
+                0.87,
+                0.16
+            ],
+            "TableRowBg": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+            ],
+            "TableRowBgAlt": [
+                1,
+                1,
+                1,
+                0.03
+            ],
+            "TextLink": [
+                0.56,
+                0.71,
+                0.87,
+                1
+            ],
+            "TextSelectedBg": [
+                0.56,
+                0.71,
+                0.87,
+                0.35
+            ],
+            "TreeLines": [
+                0.56,
+                0.71,
+                0.87,
+                0.35
+            ],
+            "DragDropTarget": [
+                0.79,
+                0.88,
+                0.96,
+                1
+            ],
+            "DragDropTargetBg": [
+                0.56,
+                0.71,
+                0.87,
+                0.2
+            ],
+            "UnsavedMarker": [
+                1,
+                0.8,
+                0.22,
+                1
+            ],
+            "NavCursor": [
+                0.56,
+                0.71,
+                0.87,
+                1
+            ],
+            "NavWindowingHighlight": [
+                1,
+                1,
+                1,
+                0.7
+            ],
+            "NavWindowingDimBg": [
+                0,
+                0,
+                0,
+                0.35
+            ],
+            "ModalWindowDimBg": [
+                0,
+                0,
+                0,
+                0.55
+            ]
+        }
+    }
+}

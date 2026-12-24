@@ -1,0 +1,10 @@
+{
+    "cloudOriginalMix": 2.0,
+    "cloudRelightMix": 0.8999999761581421,
+    "enableVolumetricClouds": true,
+    "sunlightColor": [
+        24.667375564575195,
+        23.927303314208984,
+        23.433982849121094
+    ]
+}

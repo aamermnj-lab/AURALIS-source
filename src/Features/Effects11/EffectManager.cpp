@@ -1,0 +1,1458 @@
+#include "EffectManager.h"
+
+#include "D3D11StateBackup.h"
+#include "Editor/Effects11Editor.h"
+#include "Features/Effects11.h"
+#include "Features/LinearLighting.h"
+#include "Features/RainRefraction.h"
+#include "Features/ReverseZ.h"
+#include "Features/SkySync.h"
+#include "Globals.h"
+#include "Menu.h"
+#include "Overlays/PresetOverlays.h"
+#include "State.h"
+#include "Utils/Game.h"
+#include "Utils/Sun.h"
+
+#include "PresetManager.h"
+#include "SettingManager.h"
+#include "TextureManager.h"
+#include "Utils/Logging.h"
+#include "WeatherManager.h"
+
+#include <d3dcompiler.h>
+#include <filesystem>
+#include <fstream>
+#include <vector>
+
+namespace
+{
+	using namespace Effects11Util;
+
+	constexpr float kNeutralLuminance[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+
+	/** @brief The target ImageSpaceEffectHDR::Render last wrote adapted luminance to, replaying its downsample walk. */
+	std::optional<RE::RENDER_TARGET> GetEngineAdaptedLuminanceTarget()
+	{
+		// The render target manager is stored inline at this relocation.
+		static REL::Relocation<RE::BSGraphics::RenderTargetManager*> renderTargetManager{ REL::RelocationID(524970, 411451) };
+		static REL::Relocation<int32_t*> luminanceSwap{ REL::RelocationID(528109, 415054) };
+		static const auto* multipleReferences = RE::GetINISetting("bUseMultipleLuminanceReferences:Display");
+
+		// Render walks down from kHDR_DOWNSAMPLE0 in quarter steps until it reaches finalSize
+		const uint32_t finalSize = multipleReferences && multipleReferences->GetBool() ? 2 : 1;
+#if defined(SKYRIM_CROSS_VR) || defined(ENABLE_SKYRIM_AE)
+		const auto& source = renderTargetManager->GetRenderTargetProperties(RE::RENDER_TARGETS::kHDR_DOWNSAMPLE0);
+#else
+		const auto& source = renderTargetManager->renderTargetData[RE::RENDER_TARGETS::kHDR_DOWNSAMPLE0];
+#endif
+		uint32_t width = source.width;
+		uint32_t height = source.height;
+		int32_t target = RE::RENDER_TARGETS::kHDR_DOWNSAMPLE0;
+		while (finalSize < width || finalSize < height) {
+			width = std::max((width + 3) / 4, finalSize);
+			height = std::max((height + 3) / 4, finalSize);
+			++target;
+		}
+
+		// The final level ping-pongs with the target two slots up; the swap selects the one written last
+		const int32_t swap = *luminanceSwap;
+		if (swap != 0 && swap != 1)
+			return std::nullopt;
+		target += 2 * swap;
+		if (target > RE::RENDER_TARGETS::kHDR_DOWNSAMPLE13)
+			return std::nullopt;
+		return static_cast<RE::RENDER_TARGET>(target);
+	}
+}
+
+EffectManager& EffectManager::GetSingleton()
+{
+	static EffectManager instance;
+	return instance;
+}
+
+uint32_t EffectManager::GetFailedEffectCount() const
+{
+	uint32_t count = 0;
+	const Effect* allEffects[] = { &enbEffectPrePass, &enbDepthOfField, &enbBloom, &enbLens, &enbAdaptation, &enbSunSprite, &enbEffect, &enbUnderwater, &enbEffectPostPass };
+	for (const auto* effect : allEffects)
+		if (effect->IsFilePresent() && !effect->GetErrors().empty())
+			count++;
+	return count;
+}
+
+std::vector<std::string> EffectManager::GetAllErrors() const
+{
+	std::vector<std::string> result;
+	const Effect* allEffects[] = { &enbEffectPrePass, &enbDepthOfField, &enbBloom, &enbLens, &enbAdaptation, &enbSunSprite, &enbEffect, &enbUnderwater, &enbEffectPostPass };
+	for (const auto* effect : allEffects)
+		if (effect->IsFilePresent() && !effect->GetErrors().empty())
+			for (const auto& err : effect->GetErrors())
+				result.push_back(fmt::format("{}: {}", effect->GetName(), err));
+	return result;
+}
+
+void EffectManager::Initialize()
+{
+	TextureManager::GetSingleton().Initialize();
+	RegisterSettings();
+	SettingManager::GetSingleton().Load();
+	CreateCommonResources();
+	Apply();
+
+	// Verify all critical common resources are initialized correctly
+	struct ResourceCheck
+	{
+		const void* resource;
+		const char* name;
+	};
+
+	const ResourceCheck checks[] = {
+		{ quadVertexBuffer.get(), "quadVertexBuffer" },
+		{ inputLayout.get(), "inputLayout" },
+		{ rasterizerState.get(), "rasterizerState" },
+		{ blendState.get(), "blendState" },
+		{ copyVertexShader.get(), "copyVertexShader" },
+		{ copyPixelShader.get(), "copyPixelShader" },
+		{ colorCorrectionComputeShader.get(), "colorCorrectionComputeShader" },
+		{ colorCorrectionConstantBuffer.get(), "colorCorrectionConstantBuffer" },
+		{ ditherConstantBuffer.get(), "ditherConstantBuffer" },
+	};
+
+	bool resourcesValid = true;
+	for (const auto& [resource, name] : checks) {
+		if (!resource) {
+			logger::error("[EffectManager] {} failed to initialize", name);
+			resourcesValid = false;
+		}
+	}
+
+	if (!resourcesValid) {
+		logger::error("[EffectManager] Initialization failed due to missing resources");
+		initialized = false;
+	} else {
+		initialized = true;
+	}
+}
+
+void EffectManager::LogPresetStatus() const
+{
+	auto& presetManager = PresetManager::GetSingleton();
+
+	if (IsPresetLoaded()) {
+		logger::info("[EFFECTS11] Preset loaded from '{}', settings from '{}'",
+			presetManager.GetENBSeriesPath().string(),
+			presetManager.GetENBSeriesIniPath().string());
+		return;
+	}
+
+	// Effects11 stays inert without a preset, so make the reason findable
+	if (!enbEffect.IsFilePresent()) {
+		logger::warn("[EFFECTS11] No preset in use: '{}' not found", enbEffect.GetFilePath().string());
+	} else {
+		const auto& errors = enbEffect.GetErrors();
+		logger::error("[EFFECTS11] No preset in use: '{}' failed to load: {}", enbEffect.GetFilePath().string(),
+			errors.empty() ? "unknown error" : errors.back());
+	}
+}
+
+void EffectManager::Apply()
+{
+	// Overlays must be read before compiling, since #define values are taken from them while preprocessing
+	Overlays::Manager::GetSingleton().LoadFiles();
+	Overlays::Manager::GetSingleton().ClearCompiledDefines();
+	if (auto& rainRefraction = globals::features::rainRefraction; rainRefraction.loaded)
+		rainRefraction.LoadPresetRaindrops(PresetManager::GetSingleton().GetENBSeriesPath());
+
+	enbEffectPrePass.Apply();
+	enbDepthOfField.Apply();
+	enbBloom.Apply();
+	enbLens.Apply();
+	enbAdaptation.Apply();
+	enbSunSprite.Apply();
+	enbEffect.Apply();
+	enbUnderwater.Apply();
+	enbEffectPostPass.Apply();
+
+#ifdef ENABLE_ENB_EXTENDER
+	for (auto* effect : AllEffects()) {
+		if (effect->IsCompiled())
+			effect->LoadWeatherData();
+	}
+#endif
+
+	Overlays::Manager::GetSingleton().OnStoresLoaded();
+	LogPresetStatus();
+}
+
+void EffectManager::Load()
+{
+	Overlays::Manager::GetSingleton().LoadFiles();
+	for (auto* effect : AllEffects()) {
+		effect->Load();
+#ifdef ENABLE_ENB_EXTENDER
+		if (effect->IsCompiled())
+			effect->LoadWeatherData();
+#endif
+		effect->UpdateUIVariables();
+	}
+	Overlays::Manager::GetSingleton().OnStoresLoaded();
+}
+
+bool EffectManager::Save()
+{
+	bool ok = true;
+	for (auto* effect : AllEffects())
+		ok &= effect->Save();
+	return ok;
+}
+
+void EffectManager::RegisterSettings()
+{
+	auto& settingManager = SettingManager::GetSingleton();
+
+	settingManager.RegisterBoolSetting("UseEffect", "GLOBAL", false, false);
+
+	settingManager.RegisterBoolSetting("UseOriginalPostProcessing", "EFFECT", false, false);
+	settingManager.RegisterBoolSetting("EnableAdaptation", "EFFECT", false, false);
+	settingManager.RegisterBoolSetting("EnableBloom", "EFFECT", false, false);
+	settingManager.RegisterBoolSetting("EnableLens", "EFFECT", false, false);
+	settingManager.RegisterBoolSetting("EnablePostPassShader", "EFFECT", false, false);
+	settingManager.RegisterBoolSetting("EnablePrepass", "EFFECT", false, false);
+	settingManager.RegisterBoolSetting("EnableSunGlare", "EFFECT", false, false);
+	settingManager.RegisterBoolSetting("EnableUnderwaterShader", "EFFECT", false, false);
+	settingManager.RegisterBoolSetting("EnableCloudShadows", "EFFECT", false, false);
+	settingManager.RegisterBoolSetting("EnableCloudsScattering", "EFFECT", false, false);
+	settingManager.RegisterBoolSetting("EnableImageBasedLighting", "EFFECT", false, false);
+	settingManager.RegisterBoolSetting("EnableVolumetricRays", "EFFECT", false, false);
+	settingManager.RegisterBoolSetting("EnableSunRays", "EFFECT", false, false);
+	settingManager.RegisterBoolSetting("EnableMoonRays", "EFFECT", false, false);
+	settingManager.RegisterBoolSetting("EnableDepthOfField", "EFFECT", false, false);
+	settingManager.RegisterBoolSetting("EnableWater", "EFFECT", false, false);
+	settingManager.RegisterBoolSetting("EnableAmbientOcclusion", "EFFECT", true, false);
+	settingManager.RegisterBoolSetting("EnableReflection", "EFFECT", false, false);
+
+	settingManager.RegisterBoolSetting("UseIndirectLighting", "SSAO_SSIL", false, false);
+	settingManager.RegisterFloatSetting("AOAmount", "SSAO_SSIL", 1.0f, 0.0f, 10.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("AOAmountInterior", "SSAO_SSIL", 1.0f, 0.0f, 10.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("ILAmount", "SSAO_SSIL", 1.0f, 0.0f, 10.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("ILAmountInterior", "SSAO_SSIL", 1.0f, 0.0f, 10.0f, 0.01f, false);
+
+	settingManager.RegisterBoolSetting("EnableInterior", "REFLECTION", false, false);
+	settingManager.RegisterFloatSetting("Amount", "REFLECTION", 1.0f, 0.0f, 1.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("AmountInterior", "REFLECTION", 1.0f, 0.0f, 1.0f, 0.01f, false);
+
+	settingManager.RegisterFloatSetting("Brightness", "COLORCORRECTION", 1.0f, 0.0f, 10000.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("GammaCurve", "COLORCORRECTION", 1.0f, 1.0f, 2.2f, 0.01f, false);
+
+	settingManager.RegisterBoolSetting("EnableMultipleWeathers", "WEATHER", false, false);
+	settingManager.RegisterBoolSetting("EnableLocationWeather", "WEATHER", false, false);
+
+	settingManager.RegisterFloatSetting("DawnDuration", "TIMEOFDAY", 2.0f, 0.1f, 6.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("SunriseTime", "TIMEOFDAY", 7.0f, 2.0f, 12.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("DayTime", "TIMEOFDAY", 13.0f, 0.0f, 24.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("SunsetTime", "TIMEOFDAY", 19.0f, 0.0f, 23.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("DuskDuration", "TIMEOFDAY", 2.0f, 0.1f, 6.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("NightTime", "TIMEOFDAY", 1.0f, 0.0f, 24.0f, 0.01f, false);
+
+	settingManager.RegisterFloatSetting("AdaptationSensitivity", "ADAPTATION", 0.5f, 0.0f, 1.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("AdaptationTime", "ADAPTATION", 1.0f, 0.05f, 100.0f, 0.01f, false);
+	settingManager.RegisterBoolSetting("ForceMinMaxValues", "ADAPTATION", false, false);
+	settingManager.RegisterFloatSetting("AdaptationMin", "ADAPTATION", 0.1f, 0.0f, 65536.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("AdaptationMax", "ADAPTATION", 10.0f, 0.0f, 65536.0f, 0.01f, false);
+
+	settingManager.RegisterFloatSetting("FocusingTime", "DEPTHOFFIELD", 1.0f, 0.1f, 10.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("ApertureTime", "DEPTHOFFIELD", 1.0f, 0.1f, 10.0f, 0.01f, false);
+
+	settingManager.RegisterTimeOfDaySetting("Brightness", "WATER", 1.0f, 0.0f, 10.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("WavesAmplitude", "WATER", 1.0f, 0.0f, 10.0f, 0.01f, true);
+	settingManager.RegisterFloatSetting("Muddiness", "WATER", 1.0f, 0.0f, 1.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("SunLightingMultiplier", "WATER", 1.0f, 0.0f, 1.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("SunSpecularMultiplier", "WATER", 1.0f, 0.0f, 4.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("FresnelMin", "WATER", 1.0f, 0.0f, 1.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("FresnelMax", "WATER", 1.0f, 0.0f, 1.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("FresnelMultiplier", "WATER", 1.0f, 0.0f, 4.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("ReflectionAmount", "WATER", 1.0f, 0.0f, 1.0f, 0.01f, false);
+
+	settingManager.RegisterTimeOfDaySetting("Intensity", "FIRE", 1.0f, 0.0f, 30000.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("Curve", "FIRE", 1.0f, 0.1f, 8.0f, 0.01f, true);
+	settingManager.SetSettingLegacyKey("Intensity", "FIRE", "FireIntensity");
+	settingManager.SetSettingLegacyKey("Curve", "FIRE", "FireCurve");
+
+	settingManager.RegisterTimeOfDaySetting("Amount", "BLOOM", 0.1f, 0.0f, 10.0f, 0.01f, true);
+
+	settingManager.RegisterTimeOfDaySetting("Amount", "LENS", 1.0f, 0.0f, 10.0f, 0.01f, true);
+
+	settingManager.RegisterTimeOfDaySetting("DirectLightingIntensity", "ENVIRONMENT", 1.0f, 0.0f, 30000.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("DirectLightingCurve", "ENVIRONMENT", 1.0f, 0.1f, 8.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("DirectLightingDesaturation", "ENVIRONMENT", 0.0f, -1.0f, 1.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("AmbientLightingIntensity", "ENVIRONMENT", 1.0f, 0.0f, 30000.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("AmbientLightingDesaturation", "ENVIRONMENT", 0.0f, -1.0f, 1.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("PointLightingIntensity", "ENVIRONMENT", 1.0f, 0.0f, 30000.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("PointLightingCurve", "ENVIRONMENT", 1.0f, 0.1f, 4.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("PointLightingDesaturation", "ENVIRONMENT", 0.0f, -1.0f, 1.0f, 0.01f, true);
+	settingManager.RegisterColorTimeOfDaySetting("DirectLightingColorFilter", "ENVIRONMENT", { 1.0f, 1.0f, 1.0f }, true);
+	settingManager.RegisterTimeOfDaySetting("DirectLightingColorFilterAmount", "ENVIRONMENT", 0.0f, 0.0f, 1.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("FogColorMultiplier", "ENVIRONMENT", 1.0f, 0.0f, 30000.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("FogColorCurve", "ENVIRONMENT", 1.0f, 0.0f, 8.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("FogAmountMultiplier", "ENVIRONMENT", 1.0f, 0.0f, 10.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("FogCurveMultiplier", "ENVIRONMENT", 1.0f, 0.0f, 10.0f, 0.01f, true);
+	settingManager.RegisterColorTimeOfDaySetting("FogColorFilter", "ENVIRONMENT", { 1.0f, 1.0f, 1.0f }, true);
+	settingManager.RegisterTimeOfDaySetting("FogColorFilterAmount", "ENVIRONMENT", 0.0f, 0.0f, 1.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("ColorPow", "ENVIRONMENT", 1.0f, 1.0f, 2.2f, 0.01f, true);
+
+	settingManager.RegisterBoolSetting("DisableWrongSkyMath", "SKY", false, false);
+	settingManager.RegisterBoolSetting("FixBlackCrush", "SKY", true, false);
+	settingManager.RegisterTimeOfDaySetting("GradientIntensity", "SKY", 1.0f, 0.0f, 30000.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("GradientDesaturation", "SKY", 0.0f, -1.0f, 1.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("GradientTopIntensity", "SKY", 1.0f, 0.0f, 30000.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("GradientTopCurve", "SKY", 1.0f, 0.1f, 8.0f, 0.01f, true);
+	settingManager.RegisterColorTimeOfDaySetting("GradientTopColorFilter", "SKY", { 1.0f, 1.0f, 1.0f }, true);
+	settingManager.RegisterTimeOfDaySetting("GradientMiddleIntensity", "SKY", 1.0f, 0.0f, 30000.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("GradientMiddleCurve", "SKY", 1.0f, 0.1f, 8.0f, 0.01f, true);
+	settingManager.RegisterColorTimeOfDaySetting("GradientMiddleColorFilter", "SKY", { 1.0f, 1.0f, 1.0f }, true);
+	settingManager.RegisterTimeOfDaySetting("GradientHorizonIntensity", "SKY", 1.0f, 0.0f, 30000.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("GradientHorizonCurve", "SKY", 1.0f, 0.1f, 8.0f, 0.01f, true);
+	settingManager.RegisterColorTimeOfDaySetting("GradientHorizonColorFilter", "SKY", { 1.0f, 1.0f, 1.0f }, true);
+	settingManager.RegisterTimeOfDaySetting("CloudsIntensity", "SKY", 1.0f, 0.0f, 30000.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("CloudsCurve", "SKY", 1.0f, 0.1f, 8.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("CloudsDesaturation", "SKY", 0.0f, -1.0f, 1.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("CloudsOpacity", "SKY", 1.0f, 0.0f, 5.0f, 0.01f, true);
+	settingManager.RegisterColorTimeOfDaySetting("CloudsColorFilter", "SKY", { 1.0f, 1.0f, 1.0f }, true);
+	settingManager.RegisterTimeOfDaySetting("SunIntensity", "SKY", 1.0f, 0.0f, 30000.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("SunDesaturation", "SKY", 0.0f, -1.0f, 1.0f, 0.01f, true);
+	settingManager.RegisterColorTimeOfDaySetting("SunColorFilter", "SKY", { 1.0f, 1.0f, 1.0f }, true);
+	settingManager.RegisterTimeOfDaySetting("MoonIntensity", "SKY", 1.0f, 0.0f, 30000.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("MoonDesaturation", "SKY", 0.0f, -1.0f, 1.0f, 0.01f, true);
+	settingManager.RegisterColorTimeOfDaySetting("MoonColorFilter", "SKY", { 1.0f, 1.0f, 1.0f }, true);
+	settingManager.RegisterTimeOfDaySetting("MoonCurve", "SKY", 1.0f, 1.0f, 3.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("StarsIntensity", "SKY", 1.0f, 0.0f, 30000.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("StarsCurve", "SKY", 1.0f, 1.0f, 4.0f, 0.01f, true);
+	settingManager.RegisterBoolSetting("EnableAnimatedStars", "SKY", false, false);
+	settingManager.RegisterFloatSetting("StarsAnimationTime", "SKY", 0.3f, 0.0f, 1.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("StarsAnimationDensity", "SKY", 10.0f, 0.0f, 10.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("StarsAnimationIntensity", "SKY", 10.0f, 0.0f, 10.0f, 0.01f, false);
+	settingManager.RegisterTimeOfDaySetting("CloudsVertexAlphaBoost", "SKY", 0.0f, 0.0f, 2.0f, 0.01f, true);
+	settingManager.RegisterFloatSetting("CloudsEdgeClamp", "SKY", 0.5f, 0.05f, 8.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("CloudsEdgeIntensity", "SKY", 2.0f, 0.0f, 30000.0f, 0.01f, false);
+	settingManager.RegisterFloatSetting("CloudsEdgeFadeRange", "SKY", 1.0f, 0.0f, 1.0f, 0.01f, false);
+	settingManager.RegisterTimeOfDaySetting("CloudsEdgeMoonMultiplier", "SKY", 2.0f, 0.0f, 100.0f, 0.01f, true);
+	settingManager.RegisterBoolSetting("UseProceduralGradientWeights", "SKY", false, false);
+	settingManager.RegisterTimeOfDaySetting("ProceduralGradientWeightCurve", "SKY", 4.0f, 1.0f, 32.0f, 0.01f, true);
+
+	settingManager.RegisterBoolSetting("EnableCloudsLightingFromMoon", "SKYSCATTERING", true, false);
+	settingManager.RegisterBoolSetting("CalculateCloudsEdgeFromScattering", "SKYSCATTERING", false, false);
+	settingManager.RegisterBoolSetting("EnableCloudsEdge", "SKYSCATTERING", true, false);
+	settingManager.RegisterTimeOfDaySetting("AtmosphereThickness", "SKYSCATTERING", 1.0f, 0.05f, 100.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("HorizonRange", "SKYSCATTERING", 0.5f, 0.0f, 1.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("Intensity", "SKYSCATTERING", 1.0f, 0.0f, 30000.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("Amount", "SKYSCATTERING", 0.0f, 0.0f, 1.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("DustVolume", "SKYSCATTERING", 0.2f, 0.0f, 1.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("DustDensity", "SKYSCATTERING", 0.2f, 0.0f, 1.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("DustDarkening", "SKYSCATTERING", 0.0f, 0.0f, 1.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("ShadowAmount", "SKYSCATTERING", 0.3f, 0.0f, 1.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("ColorFromSun", "SKYSCATTERING", 0.0f, 0.0f, 1.0f, 0.01f, true);
+	settingManager.RegisterColorTimeOfDaySetting("ScatteringColor", "SKYSCATTERING", { 1.0f, 1.0f, 1.0f }, true);
+	settingManager.RegisterTimeOfDaySetting("AirGlowIntensity", "SKYSCATTERING", 0.0f, 0.0f, 30000.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("AirGlowRange", "SKYSCATTERING", 0.2f, 0.05f, 1.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("SunGlowIntensity", "SKYSCATTERING", 0.0f, 0.0f, 30000.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("SunGlowRange", "SKYSCATTERING", 0.2f, 0.05f, 1.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("MoonGlowAmount", "SKYSCATTERING", 0.0f, 0.0f, 1.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("MoonGlowRange", "SKYSCATTERING", 0.2f, 0.1f, 1.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("CloudsLightingSunMultiplier", "SKYSCATTERING", 0.0f, 0.0f, 100.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("CloudsLightingSunMinIntensity", "SKYSCATTERING", 0.1f, 0.0f, 100.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("CloudsLightingMoonIntensity", "SKYSCATTERING", 0.0f, 0.0f, 30000.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("CloudsLightingDensity", "SKYSCATTERING", 1.0f, 0.0f, 10.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("CloudsLightingDesaturation", "SKYSCATTERING", 0.0f, -1.0f, 1.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("CloudsLightingForwardScattering", "SKYSCATTERING", 0.0f, 0.0f, 5.0f, 0.01f, true);
+
+	settingManager.RegisterBoolSetting("EnableLighting", "VOLUMETRICFOG", false, false);
+	settingManager.RegisterBoolSetting("EnableShadows", "VOLUMETRICFOG", true, false);
+	settingManager.RegisterTimeOfDaySetting("Intensity", "VOLUMETRICFOG", 1.0f, 0.0f, 30000.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("Curve", "VOLUMETRICFOG", 1.0f, 0.1f, 8.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("ShadowAmount", "VOLUMETRICFOG", 0.5f, 0.0f, 0.8f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("Opacity", "VOLUMETRICFOG", 1.0f, 0.0f, 1.0f, 0.01f, true);
+	settingManager.RegisterColorTimeOfDaySetting("ColorFilter", "VOLUMETRICFOG", { 1.0f, 1.0f, 1.0f }, true);
+
+	settingManager.RegisterTimeOfDaySetting("MultiplicativeAmount", "IMAGEBASEDLIGHTING", 0.0f, 0.0f, 10.0f, 0.01f, true);
+
+	settingManager.RegisterTimeOfDaySetting("GlowIntensity", "SUNGLARE", 1.0f, 0.0f, 1000.0f, 0.01f, true);
+
+	settingManager.RegisterTimeOfDaySetting("Intensity", "PARTICLE", 1.0f, 0.0f, 30000.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("LightingInfluence", "PARTICLE", 0.5f, 0.0f, 30.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("AmbientInfluence", "PARTICLE", 0.5f, 0.0f, 10.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("PointLightingInfluence", "PARTICLE", 1.0f, 0.0f, 10.0f, 0.01f, true);
+
+	settingManager.RegisterTimeOfDaySetting("Intensity", "LIGHTSPRITE", 1.0f, 0.0f, 30000.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("Curve", "LIGHTSPRITE", 1.0f, 0.1f, 8.0f, 0.01f, true);
+
+	settingManager.RegisterBoolSetting("Enable", "RAIN", true, false);
+	settingManager.RegisterTimeOfDaySetting("MotionStretch", "RAIN", 0.28f, 0.0f, 1.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("MotionTransparency", "RAIN", 0.1f, 0.0f, 1.0f, 0.01f, true);
+	settingManager.RegisterFloatSetting("RefractionFactor", "RAIN", 1.0f, -2.0f, 2.0f, 0.01f, false);
+	settingManager.RegisterTimeOfDaySetting("MotionBluriness", "RAIN", 0.0f, 0.0f, 1.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("Brightness", "RAIN", 1.0f, 0.0f, 10.0f, 0.01f, true);
+
+	settingManager.RegisterTimeOfDaySetting("Amount", "CLOUDSHADOWS", 0.5f, 0.0f, 4.0f, 0.01f, true);
+
+	settingManager.RegisterTimeOfDaySetting("Intensity", "GAMEVOLUMETRICRAYS", 1.0f, 0.0f, 1000.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("RangeFactor", "GAMEVOLUMETRICRAYS", 1.0f, 0.0f, 100.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("Desaturation", "GAMEVOLUMETRICRAYS", 0.0f, -1.0f, 1.0f, 0.01f, true);
+	settingManager.RegisterColorTimeOfDaySetting("ColorFilter", "GAMEVOLUMETRICRAYS", { 1.0f, 1.0f, 1.0f }, true);
+	settingManager.RegisterBoolSetting("DisableGameDithering", "GAMEVOLUMETRICRAYS", false, false);
+
+	settingManager.RegisterFloatSetting("Quality", "VOLUMETRICRAYS", 0.0f, -1.0f, 2.0f, 1.0f, false);
+	settingManager.RegisterTimeOfDaySetting("Intensity", "VOLUMETRICRAYS", 0.2f, 0.0f, 30000.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("Density", "VOLUMETRICRAYS", 1.0f, 0.1f, 10.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("SkyColorAmount", "VOLUMETRICRAYS", 0.5f, 0.0f, 100.0f, 0.01f, true);
+
+	settingManager.RegisterBoolSetting("UseLinearMath", "RAYS", false, false);
+	settingManager.RegisterFloatSetting("Quality", "RAYS", 2.0f, -2.0f, 2.0f, 1.0f, false);
+	settingManager.RegisterFloatSetting("Type", "RAYS", 0.0f, 0.0f, 4.0f, 1.0f, false);
+	settingManager.RegisterFloatSetting("MoonType", "RAYS", 0.0f, 0.0f, 4.0f, 1.0f, false);
+	settingManager.RegisterTimeOfDaySetting("SunRaysMultiplier", "RAYS", 1.0f, 0.0f, 30000.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("MoonRaysMultiplier", "RAYS", 1.0f, 0.0f, 30000.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("SkyColorAmount", "RAYS", 0.0f, 0.0f, 100.0f, 0.01f, true);
+
+	settingManager.SetCategoryDependency("BLOOM", "EnableBloom", "EFFECT");
+	settingManager.SetCategoryDependency("LENS", "EnableLens", "EFFECT");
+	settingManager.SetCategoryDependency("ADAPTATION", "EnableAdaptation", "EFFECT");
+	settingManager.SetCategoryDependency("CLOUDSHADOWS", "EnableCloudShadows", "EFFECT");
+	settingManager.SetCategoryDependency("SKYSCATTERING", "EnableCloudsScattering", "EFFECT");
+	settingManager.SetCategoryDependency("IMAGEBASEDLIGHTING", "EnableImageBasedLighting", "EFFECT");
+	settingManager.SetCategoryDependency("VOLUMETRICRAYS", "EnableVolumetricRays", "EFFECT");
+	settingManager.SetCategoryDependency("SSAO_SSIL", "EnableAmbientOcclusion", "EFFECT");
+	settingManager.SetCategoryDependency("REFLECTION", "EnableReflection", "EFFECT");
+
+	settingManager.SetSettingDependency("ProceduralGradientWeightCurve", "SKY", "UseProceduralGradientWeights", "SKY");
+	settingManager.SetSettingDependency("StarsAnimationTime", "SKY", "EnableAnimatedStars", "SKY");
+	settingManager.SetSettingDependency("StarsAnimationDensity", "SKY", "EnableAnimatedStars", "SKY");
+	settingManager.SetSettingDependency("StarsAnimationIntensity", "SKY", "EnableAnimatedStars", "SKY");
+	settingManager.SetSettingDependency("AdaptationMin", "ADAPTATION", "ForceMinMaxValues", "ADAPTATION");
+	settingManager.SetSettingDependency("AdaptationMax", "ADAPTATION", "ForceMinMaxValues", "ADAPTATION");
+
+	settingManager.SetCategoryExteriorOnly("RAIN", true);
+	settingManager.SetCategoryExteriorOnly("SKYLIGHTING", true);
+	settingManager.SetCategoryExteriorOnly("CLOUDSHADOWS", true);
+	settingManager.SetCategoryExteriorOnly("IMAGEBASEDLIGHTING", true);
+	settingManager.SetCategoryExteriorOnly("VOLUMETRICRAYS", true);
+	settingManager.SetCategoryExteriorOnly("RAYS", true);
+	settingManager.SetCategoryExteriorOnly("SKYSCATTERING", true);
+	settingManager.SetCategoryExteriorOnly("GAMEVOLUMETRICRAYS", true);
+
+	// Cache IDs for performance
+	ids.useBloom = settingManager.GetSettingID("EnableBloom", "EFFECT");
+	ids.useLens = settingManager.GetSettingID("EnableLens", "EFFECT");
+	ids.useAdaptation = settingManager.GetSettingID("EnableAdaptation", "EFFECT");
+	ids.usePostPass = settingManager.GetSettingID("EnablePostPassShader", "EFFECT");
+	ids.usePrepass = settingManager.GetSettingID("EnablePrepass", "EFFECT");
+	ids.useSunGlare = settingManager.GetSettingID("EnableSunGlare", "EFFECT");
+	ids.useUnderwater = settingManager.GetSettingID("EnableUnderwaterShader", "EFFECT");
+	ids.useDepthOfField = settingManager.GetSettingID("EnableDepthOfField", "EFFECT");
+
+	ids.enableMultipleWeathers = settingManager.GetSettingID("EnableMultipleWeathers", "WEATHER");
+	ids.enableLocationWeather = settingManager.GetSettingID("EnableLocationWeather", "WEATHER");
+
+	ids.nightTime = settingManager.GetSettingID("NightTime", "TIMEOFDAY");
+	ids.sunriseTime = settingManager.GetSettingID("SunriseTime", "TIMEOFDAY");
+	ids.dawnDuration = settingManager.GetSettingID("DawnDuration", "TIMEOFDAY");
+	ids.dayTime = settingManager.GetSettingID("DayTime", "TIMEOFDAY");
+	ids.sunsetTime = settingManager.GetSettingID("SunsetTime", "TIMEOFDAY");
+	ids.duskDuration = settingManager.GetSettingID("DuskDuration", "TIMEOFDAY");
+
+	ids.brightness = settingManager.GetSettingID("Brightness", "COLORCORRECTION");
+	ids.gammaCurve = settingManager.GetSettingID("GammaCurve", "COLORCORRECTION");
+
+	ids.enableRain = settingManager.GetSettingID("Enable", "RAIN");
+	ids.rainRefractionFactor = settingManager.GetSettingID("RefractionFactor", "RAIN");
+}
+
+void EffectManager::ExecuteEffect(EffectBase& a_effect, uint32_t enableSettingID)
+{
+	if (!WillEffectRun(a_effect, enableSettingID))
+		return;
+
+	a_effect.profiler = globals::profiler;
+#ifdef ENABLE_ENB_EXTENDER
+	const float weatherBlend = Effects11Editor::GetSingleton().IsOpen() ? (commonData.weather[2] > 0.5f ? 1.0f : 0.0f) : commonData.weather[2];
+	a_effect.ApplyWeatherBlending(weatherBlend, currentWeatherID, previousWeatherID);
+	a_effect.ApplyTimeOfDayInterpolation();
+#endif
+	UpdateCommonVariablesForEffect(a_effect);
+	a_effect.UpdateExternBindings();
+	a_effect.UpdateEffectVariables();
+	a_effect.Execute();
+	a_effect.profiler = nullptr;
+}
+
+bool EffectManager::ExecuteEffects(RE::BSGraphics::RenderTargetData& a_input, RE::BSGraphics::RenderTargetData& a_output)
+{
+	if (!initialized)
+		return false;
+
+	auto context = globals::d3d::context;
+	auto renderer = globals::game::renderer;
+
+	if (!rasterizerState || !blendState || !quadVertexBuffer || !inputLayout || !renderer || !copyVertexShader || !copyPixelShader)
+		return false;
+
+	// Without a preset nothing writes TextureSDRTemp, so the output RT would be copied from a
+	// never-written texture, i.e. a black screen
+	if (!IsPresetLoaded())
+		return false;
+
+	D3D11FullStateBackup stateBackup;
+	stateBackup.Save(context);
+
+	// Effects sample kMAIN as TextureOriginal, so mirror any other input into it
+	auto& textureOriginal = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN];
+	auto* inputTexture = REX::W32::AsReal(a_input.texture);
+	auto* outputTexture = REX::W32::AsReal(textureOriginal.texture);
+	auto* inputSRV = REX::W32::AsReal(a_input.SRV);
+	auto* outputRTV = REX::W32::AsReal(textureOriginal.RTV);
+	const bool sameTexture = inputTexture && inputTexture == outputTexture;
+	bool colorCorrected = false;
+	if (&a_input != &textureOriginal && !sameTexture && inputSRV && outputRTV) {
+		const bool haveTextures = inputTexture && outputTexture;
+		D3D11_TEXTURE2D_DESC srcDesc{}, dstDesc{};
+		if (haveTextures) {
+			inputTexture->GetDesc(&srcDesc);
+			outputTexture->GetDesc(&dstDesc);
+		}
+		const bool layoutsMatch = srcDesc.Format == dstDesc.Format && srcDesc.Width == dstDesc.Width && srcDesc.Height == dstDesc.Height &&
+		                          srcDesc.MipLevels == dstDesc.MipLevels && srcDesc.ArraySize == dstDesc.ArraySize &&
+		                          srcDesc.SampleDesc.Count == dstDesc.SampleDesc.Count && srcDesc.SampleDesc.Quality == dstDesc.SampleDesc.Quality;
+		if (haveTextures && layoutsMatch) {
+			if (srcDesc.MipLevels == 1 && srcDesc.ArraySize == 1) {
+				globals::profiler->BeginPass("Effects11::ColorCorrection");
+				colorCorrected = ApplyColorCorrection(REX::W32::AsReal(textureOriginal.UAV), inputSRV);
+				globals::profiler->EndPass();
+			}
+			if (!colorCorrected)
+				context->CopyResource(outputTexture, inputTexture);
+		} else {
+			CopyTexture(inputSRV, outputRTV, false);
+			ID3D11RenderTargetView* nullRTV = nullptr;
+			context->OMSetRenderTargets(1, &nullRTV, nullptr);
+		}
+	}
+
+	// Set our render state
+	context->RSSetState(rasterizerState.get());
+	context->OMSetBlendState(blendState.get(), nullptr, 0xFFFFFFFF);
+	context->OMSetDepthStencilState(nullptr, 0);
+
+	UINT stride = sizeof(float) * 5;
+	UINT offset = 0;
+	ID3D11Buffer* vertexBuffers[] = { quadVertexBuffer.get() };
+	context->IASetVertexBuffers(0, 1, vertexBuffers, &stride, &offset);
+	context->IASetInputLayout(inputLayout.get());
+	context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+
+	if (!colorCorrected) {
+		globals::profiler->BeginPass("Effects11::ColorCorrection");
+		ApplyColorCorrection(REX::W32::AsReal(textureOriginal.UAV));
+		globals::profiler->EndPass();
+	}
+
+	auto& textureManager = TextureManager::GetSingleton();
+
+	ExecuteEffect(enbEffectPrePass, ids.usePrepass);
+	ExecuteEffect(enbDepthOfField, ids.useDepthOfField);
+
+	const bool adaptationWillRun = WillEffectRun(enbAdaptation, ids.useAdaptation);
+	if (WillEffectRun(enbBloom, ids.useBloom) || WillEffectRun(enbLens, ids.useLens) || adaptationWillRun)
+		textureManager.UpdateDownsampledTexture(REX::W32::AsReal(textureOriginal.SRV), adaptationWillRun);
+
+	ExecuteEffect(enbBloom, ids.useBloom);
+	ExecuteEffect(enbLens, ids.useLens);
+	ExecuteEffect(enbAdaptation, ids.useAdaptation);
+	ExecuteEffect(enbSunSprite, ids.useSunGlare);
+	ExecuteEffect(enbEffect);
+	if (ENBUnderwater::IsCameraUnderwater())
+		ExecuteEffect(enbUnderwater, ids.useUnderwater);
+	ExecuteEffect(enbEffectPostPass, ids.usePostPass);
+
+	PublishAdaptedLuminance(WillEffectRun(enbAdaptation, ids.useAdaptation) ? enbAdaptation.GetOutputSRV() : nullptr);
+
+	textureManager.IncrementTextureSwap();
+
+	auto* textureSDRTemp = textureManager.GetCommonTexture("TextureSDRTemp");
+	bool wroteOutput = false;
+	if (textureSDRTemp && a_output.RTV) {
+		globals::profiler->BeginPass("Effects11::CopyToOutput");
+		wroteOutput = CopyTexture(textureSDRTemp->srv.get(), REX::W32::AsReal(a_output.RTV));
+		globals::profiler->EndPass();
+	}
+
+	stateBackup.Restore(context);
+	stateBackup.Release();
+
+	return wroteOutput;
+}
+
+std::string EffectManager::LoadShaderFile(const char* path)
+{
+	std::ifstream ifs(path, std::ios::binary);
+	if (!ifs.is_open()) {
+		logger::error("[EFFECTS11] Failed to open shader file: {}", path);
+		return {};
+	}
+	return { std::istreambuf_iterator<char>(ifs), std::istreambuf_iterator<char>() };
+}
+
+void EffectManager::CreateCommonResources()
+{
+	CreateQuadGeometry();
+	CreateRenderStates();
+	CreateCopyShaders();
+	CreateColorCorrectionShader();
+	CreateStandardDepthShader();
+}
+
+void EffectManager::CreateStandardDepthShader()
+{
+	auto computeShaderSource = LoadShaderFile("Data\\Shaders\\Effects11\\StandardDepthCS.hlsl");
+	if (computeShaderSource.empty())
+		return;
+
+	winrt::com_ptr<ID3DBlob> csBlob, errorBlob;
+	HRESULT hr = D3DCompile(computeShaderSource.data(), computeShaderSource.size(), "StandardDepthCS.hlsl", nullptr, nullptr,
+		"main", "cs_5_0", 0, 0, csBlob.put(), errorBlob.put());
+
+	if (FAILED(hr)) {
+		if (errorBlob) {
+			logger::error("[EFFECTS11] Failed to compile standard depth compute shader: {}", static_cast<char*>(errorBlob->GetBufferPointer()));
+		}
+		return;
+	}
+
+	hr = globals::d3d::device->CreateComputeShader(csBlob->GetBufferPointer(), csBlob->GetBufferSize(), nullptr, standardDepthComputeShader.put());
+	if (FAILED(hr)) {
+		logger::error("[EFFECTS11] Failed to create standard depth compute shader");
+		return;
+	}
+	Util::SetResourceName(standardDepthComputeShader.get(), "EffectManager::StandardDepthCS");
+}
+
+ID3D11ShaderResourceView* EffectManager::GetEffectDepthSRV()
+{
+	auto renderer = globals::game::renderer;
+	auto* sceneDepthSRV = REX::W32::AsReal(renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].depthSRV);
+	if (!globals::features::reverseZ.IsActive() || !standardDepthComputeShader || !sceneDepthSRV)
+		return sceneDepthSRV;
+
+	winrt::com_ptr<ID3D11Resource> resource;
+	sceneDepthSRV->GetResource(resource.put());
+	winrt::com_ptr<ID3D11Texture2D> sourceTexture;
+	if (!resource || !resource.try_as(sourceTexture) || !sourceTexture)
+		return sceneDepthSRV;
+
+	D3D11_TEXTURE2D_DESC sourceDesc{};
+	sourceTexture->GetDesc(&sourceDesc);
+
+	if (!standardDepthTexture || standardDepthTexture->desc.Width != sourceDesc.Width || standardDepthTexture->desc.Height != sourceDesc.Height) {
+		D3D11_TEXTURE2D_DESC desc{};
+		desc.Width = sourceDesc.Width;
+		desc.Height = sourceDesc.Height;
+		desc.MipLevels = 1;
+		desc.ArraySize = 1;
+		desc.Format = DXGI_FORMAT_R32_FLOAT;
+		desc.SampleDesc = { 1, 0 };
+		desc.Usage = D3D11_USAGE_DEFAULT;
+		desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+		standardDepthTexture = std::make_unique<Texture2D>(desc, "Effects11::StandardDepth");
+
+		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+		srvDesc.Format = desc.Format;
+		srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+		srvDesc.Texture2D.MipLevels = 1;
+		standardDepthTexture->CreateSRV(srvDesc);
+
+		D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc{};
+		uavDesc.Format = desc.Format;
+		uavDesc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
+		standardDepthTexture->CreateUAV(uavDesc);
+
+		standardDepthFrame = 0xFFFFFFFF;
+	}
+
+	if (standardDepthFrame != globals::state->frameCount) {
+		standardDepthFrame = globals::state->frameCount;
+
+		auto context = globals::d3d::context;
+		context->CSSetShader(standardDepthComputeShader.get(), nullptr, 0);
+		ID3D11ShaderResourceView* srvs[] = { sceneDepthSRV };
+		context->CSSetShaderResources(0, 1, srvs);
+		ID3D11UnorderedAccessView* uavs[] = { standardDepthTexture->uav.get() };
+		context->CSSetUnorderedAccessViews(0, 1, uavs, nullptr);
+		context->Dispatch((sourceDesc.Width + 7) / 8, (sourceDesc.Height + 7) / 8, 1);
+
+		ID3D11ShaderResourceView* nullSRV = nullptr;
+		ID3D11UnorderedAccessView* nullUAV = nullptr;
+		context->CSSetShader(nullptr, nullptr, 0);
+		context->CSSetShaderResources(0, 1, &nullSRV);
+		context->CSSetUnorderedAccessViews(0, 1, &nullUAV, nullptr);
+	}
+
+	return standardDepthTexture->srv.get();
+}
+
+void EffectManager::CreateQuadGeometry()
+{
+	// Create a fullscreen quad vertex buffer that all effects can share
+	struct QuadVertex
+	{
+		float position[3];
+		float texCoord[2];
+	};
+
+	QuadVertex vertices[] = {
+		{ { -1.0f, -1.0f, 0.0f }, { 0.0f, 1.0f } },  // Bottom left
+		{ { -1.0f, 1.0f, 0.0f }, { 0.0f, 0.0f } },   // Top left
+		{ { 1.0f, -1.0f, 0.0f }, { 1.0f, 1.0f } },   // Bottom right
+		{ { 1.0f, 1.0f, 0.0f }, { 1.0f, 0.0f } }     // Top right
+	};
+
+	D3D11_BUFFER_DESC bufferDesc = {};
+	bufferDesc.Usage = D3D11_USAGE_DEFAULT;
+	bufferDesc.ByteWidth = sizeof(vertices);
+	bufferDesc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+	bufferDesc.CPUAccessFlags = 0;
+
+	D3D11_SUBRESOURCE_DATA initData = {};
+	initData.pSysMem = vertices;
+
+	DX::ThrowIfFailed(globals::d3d::device->CreateBuffer(&bufferDesc, &initData, quadVertexBuffer.put()));
+	Util::SetResourceName(quadVertexBuffer.get(), "EffectManager::QuadVertexBuffer");
+
+	// Create input layout for ENB post-processing
+	D3D11_INPUT_ELEMENT_DESC inputElementDescs[] = {
+		{ "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+		{ "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0 }
+	};
+
+	auto vertexShaderSource = LoadShaderFile("Data\\Shaders\\Effects11\\QuadVS.hlsl");
+	if (vertexShaderSource.empty())
+		return;
+
+	winrt::com_ptr<ID3DBlob> vertexShaderBlob;
+	winrt::com_ptr<ID3DBlob> errorBlob;
+	HRESULT hr = D3DCompile(vertexShaderSource.data(), vertexShaderSource.size(), "QuadVS.hlsl", nullptr, nullptr,
+		"main", "vs_4_0", 0, 0, vertexShaderBlob.put(), errorBlob.put());
+
+	if (FAILED(hr)) {
+		if (errorBlob) {
+			logger::error("[EFFECTS11] Failed to compile input layout vertex shader: {}", static_cast<char*>(errorBlob->GetBufferPointer()));
+		}
+		return;
+	}
+
+	hr = globals::d3d::device->CreateInputLayout(inputElementDescs, ARRAYSIZE(inputElementDescs),
+		vertexShaderBlob->GetBufferPointer(),
+		vertexShaderBlob->GetBufferSize(),
+		inputLayout.put());
+	if (FAILED(hr)) {
+		logger::error("[EFFECTS11] Failed to create shared input layout for ENB effects");
+	}
+	Util::SetResourceName(inputLayout.get(), "EffectManager::InputLayout");
+}
+
+void EffectManager::CreateRenderStates()
+{
+	// Rasterizer state for fullscreen quads
+	D3D11_RASTERIZER_DESC rastDesc = {};
+	rastDesc.FillMode = D3D11_FILL_SOLID;
+	rastDesc.CullMode = D3D11_CULL_NONE;
+	rastDesc.FrontCounterClockwise = FALSE;
+	rastDesc.DepthBias = 0;
+	rastDesc.DepthBiasClamp = 0.0f;
+	rastDesc.SlopeScaledDepthBias = 0.0f;
+	rastDesc.DepthClipEnable = TRUE;
+	rastDesc.ScissorEnable = FALSE;
+	rastDesc.MultisampleEnable = FALSE;
+	rastDesc.AntialiasedLineEnable = FALSE;
+
+	DX::ThrowIfFailed(globals::d3d::device->CreateRasterizerState(&rastDesc, rasterizerState.put()));
+	Util::SetResourceName(rasterizerState.get(), "EffectManager::RasterizerState");
+
+	// Blend state for standard rendering (no blending)
+	D3D11_BLEND_DESC blendDesc = {};
+	blendDesc.AlphaToCoverageEnable = FALSE;
+	blendDesc.IndependentBlendEnable = FALSE;
+	blendDesc.RenderTarget[0].BlendEnable = FALSE;
+	blendDesc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+
+	DX::ThrowIfFailed(globals::d3d::device->CreateBlendState(&blendDesc, blendState.put()));
+	Util::SetResourceName(blendState.get(), "EffectManager::BlendState");
+}
+
+void EffectManager::CreateCopyShaders()
+{
+	auto vertexShaderSource = LoadShaderFile("Data\\Shaders\\Effects11\\QuadVS.hlsl");
+	if (vertexShaderSource.empty())
+		return;
+
+	winrt::com_ptr<ID3DBlob> vsBlob, errorBlob;
+	HRESULT hr = D3DCompile(vertexShaderSource.data(), vertexShaderSource.size(), "QuadVS.hlsl", nullptr, nullptr,
+		"main", "vs_4_0", 0, 0, vsBlob.put(), errorBlob.put());
+
+	if (FAILED(hr)) {
+		if (errorBlob) {
+			logger::error("[EFFECTS11] Failed to compile copy vertex shader: {}", static_cast<char*>(errorBlob->GetBufferPointer()));
+		}
+		return;
+	}
+
+	hr = globals::d3d::device->CreateVertexShader(vsBlob->GetBufferPointer(), vsBlob->GetBufferSize(), nullptr, copyVertexShader.put());
+	if (FAILED(hr)) {
+		logger::error("[EFFECTS11] Failed to create copy vertex shader");
+		return;
+	}
+	Util::SetResourceName(copyVertexShader.get(), "EffectManager::CopyVS");
+
+	auto pixelShaderSource = LoadShaderFile("Data\\Shaders\\Effects11\\CopyPS.hlsl");
+	if (pixelShaderSource.empty())
+		return;
+
+	winrt::com_ptr<ID3DBlob> psBlob;
+	errorBlob = nullptr;  // Holds any vertex shader warnings, and put() requires an empty pointer
+	hr = D3DCompile(pixelShaderSource.data(), pixelShaderSource.size(), "CopyPS.hlsl", nullptr, nullptr,
+		"main", "ps_5_0", 0, 0, psBlob.put(), errorBlob.put());
+
+	if (FAILED(hr)) {
+		if (errorBlob) {
+			logger::error("[EFFECTS11] Failed to compile copy pixel shader: {}", static_cast<char*>(errorBlob->GetBufferPointer()));
+		}
+		return;
+	}
+
+	hr = globals::d3d::device->CreatePixelShader(psBlob->GetBufferPointer(), psBlob->GetBufferSize(), nullptr, copyPixelShader.put());
+	if (FAILED(hr)) {
+		logger::error("[EFFECTS11] Failed to create copy pixel shader");
+		return;
+	}
+	Util::SetResourceName(copyPixelShader.get(), "EffectManager::CopyPS");
+
+	// Optional: without it PublishAdaptedLuminance falls back to a neutral value
+	const D3D_SHADER_MACRO broadcastDefines[] = { { "BROADCAST_FIRST_TEXEL", "" }, { nullptr, nullptr } };
+	winrt::com_ptr<ID3DBlob> broadcastBlob;
+	if (SUCCEEDED(D3DCompile(pixelShaderSource.data(), pixelShaderSource.size(), "CopyPS.hlsl", broadcastDefines, nullptr,
+			"main", "ps_5_0", 0, 0, broadcastBlob.put(), nullptr)) &&
+		SUCCEEDED(globals::d3d::device->CreatePixelShader(broadcastBlob->GetBufferPointer(), broadcastBlob->GetBufferSize(), nullptr, broadcastPixelShader.put())))
+		Util::SetResourceName(broadcastPixelShader.get(), "EffectManager::BroadcastPS");
+	else
+		logger::warn("[EFFECTS11] Failed to create broadcast pixel shader; the engine luminance gets a neutral value");
+
+	D3D11_BUFFER_DESC cbDesc{};
+	cbDesc.ByteWidth = 16;
+	cbDesc.Usage = D3D11_USAGE_DYNAMIC;
+	cbDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+	cbDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+	globals::d3d::device->CreateBuffer(&cbDesc, nullptr, ditherConstantBuffer.put());
+	Util::SetResourceName(ditherConstantBuffer.get(), "EffectManager::DitherCB");
+
+	logger::info("[EFFECTS11] Created texture copy shaders successfully");
+}
+
+void EffectManager::CreateColorCorrectionShader()
+{
+	auto computeShaderSource = LoadShaderFile("Data\\Shaders\\Effects11\\ColorCorrectionCS.hlsl");
+	if (computeShaderSource.empty())
+		return;
+
+	winrt::com_ptr<ID3DBlob> csBlob, errorBlob;
+	HRESULT hr = D3DCompile(computeShaderSource.data(), computeShaderSource.size(), "ColorCorrectionCS.hlsl", nullptr, nullptr,
+		"main", "cs_5_0", 0, 0, csBlob.put(), errorBlob.put());
+
+	if (FAILED(hr)) {
+		if (errorBlob) {
+			logger::error("[EFFECTS11] Failed to compile color correction compute shader: {}", static_cast<char*>(errorBlob->GetBufferPointer()));
+		}
+		return;
+	}
+
+	hr = globals::d3d::device->CreateComputeShader(csBlob->GetBufferPointer(), csBlob->GetBufferSize(), nullptr, colorCorrectionComputeShader.put());
+	if (FAILED(hr)) {
+		logger::error("[EFFECTS11] Failed to create color correction compute shader");
+		return;
+	}
+	Util::SetResourceName(colorCorrectionComputeShader.get(), "EffectManager::ColorCorrectionCS");
+
+	static constexpr D3D_SHADER_MACRO copySourceDefines[] = { { "COPY_SOURCE", "1" }, { nullptr, nullptr } };
+	winrt::com_ptr<ID3DBlob> copyBlob, copyErrorBlob;
+	if (SUCCEEDED(D3DCompile(computeShaderSource.data(), computeShaderSource.size(), "ColorCorrectionCS.hlsl", copySourceDefines, nullptr,
+			"main", "cs_5_0", 0, 0, copyBlob.put(), copyErrorBlob.put())) &&
+		SUCCEEDED(globals::d3d::device->CreateComputeShader(copyBlob->GetBufferPointer(), copyBlob->GetBufferSize(), nullptr, colorCorrectionCopyComputeShader.put())))
+		Util::SetResourceName(colorCorrectionCopyComputeShader.get(), "EffectManager::ColorCorrectionCopyCS");
+	else
+		logger::warn("[EFFECTS11] Failed to create the copying color correction compute shader; the input is copied before color correction");
+
+	// Create constant buffer
+	D3D11_BUFFER_DESC cbDesc = {};
+	cbDesc.Usage = D3D11_USAGE_DYNAMIC;
+	cbDesc.ByteWidth = sizeof(float) * 4;  // Brightness, GammaCurve, padding[2]
+	cbDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+	cbDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+
+	hr = globals::d3d::device->CreateBuffer(&cbDesc, nullptr, colorCorrectionConstantBuffer.put());
+	if (FAILED(hr)) {
+		logger::error("[EFFECTS11] Failed to create color correction constant buffer");
+		return;
+	}
+	Util::SetResourceName(colorCorrectionConstantBuffer.get(), "EffectManager::ColorCorrectionCB");
+
+	logger::info("[EFFECTS11] Created color correction compute shader successfully");
+}
+
+void EffectManager::UpdateCommonData()
+{
+	commonData = {};
+	currentWeatherID = previousWeatherID = 0;
+
+	auto sky = globals::game::sky;
+
+	// Update timer
+	{
+		auto delta = (*globals::game::deltaTime);
+
+		static double timer = 0.0;
+		timer += delta;
+
+		auto modifiedTimer = static_cast<float>(std::fmod(timer * 1000.0, 16777216.0) / 16777216.0);
+
+		// Exponential smoothing with a ~0.5s time constant so Timer.y doesn't jitter per frame
+		static constexpr float fpsSmoothingRate = 2.0f;
+		if (delta > 0.0f)
+			averageFps += (1.0f / delta - averageFps) * std::clamp(delta * fpsSmoothingRate, 0.0f, 1.0f);
+
+		commonData.timer[0] = modifiedTimer;
+		commonData.timer[1] = averageFps;
+		commonData.timer[2] = static_cast<float>(frameCount % 9999);
+		commonData.timer[3] = delta;
+
+		frameCount++;
+	}
+
+	// Update weather
+	{
+		if (sky) {
+			if (sky->lastWeather)
+				cachedLastWeather = sky->lastWeather;
+			auto* lastWeather = sky->lastWeather ? sky->lastWeather : cachedLastWeather;
+
+			auto& weatherManager = WeatherManager::GetSingleton();
+			constexpr auto localMask = WeatherManager::LocalFormIDMask;
+			uint32_t currentID = sky->currentWeather ? sky->currentWeather->formID & localMask : 0;
+			uint32_t lastID = lastWeather ? lastWeather->formID & localMask : 0;
+
+			currentWeatherID = weatherManager.GetEffectiveWeatherID(currentID);
+			previousWeatherID = weatherManager.GetEffectiveWeatherID(lastID);
+			commonData.weather[0] = static_cast<float>(currentWeatherID);
+			commonData.weather[1] = static_cast<float>(previousWeatherID);
+			commonData.weather[2] = sky->currentWeatherPct;
+			commonData.weather[3] = sky->currentGameHour;
+
+			commonData.enbWeather[0] = static_cast<float>(weatherManager.GetWeatherIndex(currentWeatherID));
+			commonData.enbWeather[1] = static_cast<float>(weatherManager.GetWeatherIndex(previousWeatherID));
+			commonData.enbWeather[2] = commonData.weather[2];
+			commonData.enbWeather[3] = commonData.weather[3];
+		}
+	}
+
+	// Update time of day
+	{
+		auto& settingManager = SettingManager::GetSingleton();
+
+		// Clamp current time to valid range
+		float currentTime = sky ? std::clamp(sky->currentGameHour, 0.0f, 24.0f) : 12.0f;
+
+		// Load time of day settings using cached IDs
+		const float nightTime = settingManager.GetValue<float>(ids.nightTime);
+		const float sunriseTime = settingManager.GetValue<float>(ids.sunriseTime);
+		const float dawnDuration = settingManager.GetValue<float>(ids.dawnDuration);
+		const float dayTime = settingManager.GetValue<float>(ids.dayTime);
+		const float sunsetTime = settingManager.GetValue<float>(ids.sunsetTime);
+		const float duskDuration = settingManager.GetValue<float>(ids.duskDuration);
+
+		commonData.eInteriorFactor = Util::IsInterior();
+
+		// Initialize and set factors
+		float factors[static_cast<int>(TimeOfDayFactorIndex::Count)] = { 0.0f };
+
+		{
+			// Calculate transition points
+			const float dawnStart = sunriseTime - dawnDuration;
+			const float dawnMid = sunriseTime - (dawnDuration * 0.5f);
+			const float duskMid = sunsetTime + (duskDuration * 0.5f);
+			const float duskEnd = sunsetTime + duskDuration;
+
+			// Time points array with 24h wraparound
+			const float timePoints[] = {
+				nightTime, dawnStart, dawnMid, sunriseTime, dayTime, sunsetTime, duskMid, duskEnd,
+				nightTime + 24.0f, dawnStart + 24.0f, dawnMid + 24.0f, sunriseTime + 24.0f,
+				dayTime + 24.0f, sunsetTime + 24.0f, duskMid + 24.0f, duskEnd + 24.0f
+			};
+
+			// Find current and next time periods
+			int currentIdx = 0, nextIdx = 0;
+			float currentPeriodTime = 0.0f, nextPeriodTime = 24.0f;
+
+			for (int i = 0; i < 16; i++) {
+				const float t = timePoints[i];
+				if (currentTime >= t && t >= currentPeriodTime) {
+					currentIdx = i;
+					currentPeriodTime = t;
+				}
+				if (t > currentTime && nextPeriodTime >= t) {
+					nextIdx = i;
+					nextPeriodTime = t;
+				}
+			}
+
+			// Map time point indices to time of day factors
+			constexpr int factorMapping[] = {
+				static_cast<int>(TimeOfDayFactorIndex::Night),
+				static_cast<int>(TimeOfDayFactorIndex::Night),
+				static_cast<int>(TimeOfDayFactorIndex::Dawn),
+				static_cast<int>(TimeOfDayFactorIndex::Sunrise),
+				static_cast<int>(TimeOfDayFactorIndex::Day),
+				static_cast<int>(TimeOfDayFactorIndex::Sunset),
+				static_cast<int>(TimeOfDayFactorIndex::Dusk),
+				static_cast<int>(TimeOfDayFactorIndex::Night)
+			};
+			const int currentFactor = factorMapping[currentIdx % 8];
+			const int nextFactor = factorMapping[nextIdx % 8];
+
+			// Calculate blend weight
+			float timeDiff = std::abs(nextPeriodTime - currentPeriodTime);
+			if (timeDiff == 0.0f)
+				timeDiff = 1.0f;
+
+			const float blend = std::abs(currentTime - currentPeriodTime) / timeDiff;
+
+			if (currentFactor == nextFactor) {
+				factors[currentFactor] = 1.0f;
+			} else {
+				factors[currentFactor] = std::clamp(1.0f - blend, 0.0f, 1.0f);
+				factors[nextFactor] = std::clamp(blend, 0.0f, 1.0f);
+			}
+
+			constexpr float dayPowerCurve = 0.6f;
+			float powDay = std::pow(factors[static_cast<int>(TimeOfDayFactorIndex::Day)], dayPowerCurve);
+			powDay = std::clamp(powDay, 0.0f, 1.0f);
+
+			if (powDay > FLT_MIN) {
+				const float complement = 1.0f - powDay;
+
+				if (factors[static_cast<int>(TimeOfDayFactorIndex::Sunrise)] > FLT_MIN) {
+					factors[static_cast<int>(TimeOfDayFactorIndex::Sunrise)] = std::clamp(complement, 0.0f, 1.0f);
+				}
+
+				if (factors[static_cast<int>(TimeOfDayFactorIndex::Sunset)] > FLT_MIN) {
+					factors[static_cast<int>(TimeOfDayFactorIndex::Sunset)] = std::clamp(complement, 0.0f, 1.0f);
+				}
+			}
+
+			factors[static_cast<int>(TimeOfDayFactorIndex::Day)] = powDay;
+
+			// Assign to output arrays
+			commonData.fxTimeOfDay1[static_cast<int>(TimeOfDay1Index::Dawn)] = factors[static_cast<int>(TimeOfDayFactorIndex::Dawn)];
+			commonData.fxTimeOfDay1[static_cast<int>(TimeOfDay1Index::Sunrise)] = factors[static_cast<int>(TimeOfDayFactorIndex::Sunrise)];
+			commonData.fxTimeOfDay1[static_cast<int>(TimeOfDay1Index::Day)] = factors[static_cast<int>(TimeOfDayFactorIndex::Day)];
+			commonData.fxTimeOfDay1[static_cast<int>(TimeOfDay1Index::Sunset)] = factors[static_cast<int>(TimeOfDayFactorIndex::Sunset)];
+			commonData.fxTimeOfDay2[static_cast<int>(TimeOfDay2Index::Dusk)] = factors[static_cast<int>(TimeOfDayFactorIndex::Dusk)];
+			commonData.fxTimeOfDay2[static_cast<int>(TimeOfDay2Index::Night)] = factors[static_cast<int>(TimeOfDayFactorIndex::Night)];
+
+			if (!commonData.eInteriorFactor) {
+				std::copy(std::begin(commonData.fxTimeOfDay1), std::end(commonData.fxTimeOfDay1), std::begin(commonData.timeOfDay1));
+				std::copy(std::begin(commonData.fxTimeOfDay2), std::end(commonData.fxTimeOfDay2), std::begin(commonData.timeOfDay2));
+			}
+		}
+
+		// Calculate distance to night time (handling 24h wraparound)
+		float distToNight = std::abs(currentTime - nightTime);
+		if (distToNight > 12.0f) {
+			distToNight = 24.0f - distToNight;
+		}
+
+		// Calculate distance to day time (handling 24h wraparound)
+		float distToDay = std::abs(currentTime - dayTime);
+		if (distToDay > 12.0f) {
+			distToDay = 24.0f - distToDay;
+		}
+
+		// Night/day factor: 0.0 = pure night, 1.0 = pure day
+		// Based on relative proximity to day vs night times
+		if (distToNight + distToDay > 0.0f) {
+			commonData.eNightDayFactor = distToNight / (distToNight + distToDay);
+		} else {
+			commonData.eNightDayFactor = 0.5f;  // Fallback if both distances are 0
+		}
+
+		commonData.timeOfDay2[static_cast<int>(TimeOfDay2Index::InteriorDay)] = commonData.eInteriorFactor * commonData.eNightDayFactor;
+		commonData.timeOfDay2[static_cast<int>(TimeOfDay2Index::InteriorNight)] = commonData.eInteriorFactor * (1.0f - commonData.eNightDayFactor);
+		commonData.fxTimeOfDay2[static_cast<int>(TimeOfDay2Index::InteriorDay)] = commonData.timeOfDay2[static_cast<int>(TimeOfDay2Index::InteriorDay)];
+		commonData.fxTimeOfDay2[static_cast<int>(TimeOfDay2Index::InteriorNight)] = commonData.timeOfDay2[static_cast<int>(TimeOfDay2Index::InteriorNight)];
+	}
+
+	if (auto camera = RE::PlayerCamera::GetSingleton())
+		commonData.fieldOfView = camera->GetRuntimeData2().worldFOV;
+
+	UpdateCursorData();
+	UpdateLightParameters();
+}
+
+void EffectManager::UpdateCursorData()
+{
+	commonData.tempInfo1[0] = cursorPosition[0];
+	commonData.tempInfo1[1] = cursorPosition[1];
+
+	// Shaders get the cursor while a UI that shows it is open, e.g. for click-to-focus depth of field
+	auto* menu = globals::menu;
+	const bool cursorVisible = (menu && menu->IsOpen()) || Effects11Editor::GetSingleton().IsOpen();
+	if (cursorVisible && ImGui::GetCurrentContext()) {
+		const auto& io = ImGui::GetIO();
+		if (io.DisplaySize.x > 0.0f && io.DisplaySize.y > 0.0f) {
+			cursorPosition[0] = std::clamp(io.MousePos.x / io.DisplaySize.x, 0.0f, 1.0f);
+			cursorPosition[1] = std::clamp(io.MousePos.y / io.DisplaySize.y, 0.0f, 1.0f);
+			commonData.tempInfo1[0] = cursorPosition[0];
+			commonData.tempInfo1[1] = cursorPosition[1];
+			commonData.tempInfo1[2] = 1.0f;
+
+			if (!io.WantCaptureMouse) {
+				commonData.tempInfo1[3] = static_cast<float>((io.MouseDown[0] ? 1 : 0) | (io.MouseDown[1] ? 2 : 0) | (io.MouseDown[2] ? 4 : 0));
+				if (io.MouseClicked[0]) {
+					lastLeftClick[0] = cursorPosition[0];
+					lastLeftClick[1] = cursorPosition[1];
+				}
+				if (io.MouseClicked[1]) {
+					lastRightClick[0] = cursorPosition[0];
+					lastRightClick[1] = cursorPosition[1];
+				}
+			}
+		}
+	}
+
+	commonData.tempInfo2[0] = lastLeftClick[0];
+	commonData.tempInfo2[1] = lastLeftClick[1];
+	commonData.tempInfo2[2] = lastRightClick[0];
+	commonData.tempInfo2[3] = lastRightClick[1];
+}
+
+void EffectManager::UpdateLightParameters()
+{
+	auto sky = globals::game::sky;
+	if (!sky || !sky->sun || !sky->sun->root || !sky->root)
+		return;
+
+	const float visibility = Util::Sun::GetVisibility();
+	if (visibility <= 0.0f)
+		return;
+
+	const auto sunDirection = globals::features::skySync.GetCelestialDirection(sky, SkySync::Caster::Sun);
+	const auto viewProj = globals::game::frameBufferCached.GetCameraViewProjUnjittered().Transpose();
+	const auto clip = DirectX::SimpleMath::Vector4::Transform(DirectX::SimpleMath::Vector4(sunDirection.x, sunDirection.y, sunDirection.z, 0.0f), viewProj);
+	if (clip.w <= 0.0f)
+		return;
+
+	commonData.lightParameters[0] = clip.x / clip.w;
+	commonData.lightParameters[1] = clip.y / clip.w;
+	commonData.lightParameters[3] = visibility;
+}
+
+bool EffectManager::WillEffectRun(EffectBase& a_effect, uint32_t enableSettingID)
+{
+	return a_effect.IsCompiled() && (enableSettingID == 0xFFFFFFFF || SettingManager::GetSingleton().GetValue<bool>(enableSettingID));
+}
+
+void EffectManager::PublishAdaptedLuminance(ID3D11ShaderResourceView* a_adaptation)
+{
+	static REL::Relocation<RE::ImageSpaceTexture*> luminanceHistory{ RELOCATION_ID(513464, 391302) };
+
+	const auto adapted = GetEngineAdaptedLuminanceTarget();
+	if (!adapted)
+		return;
+	const auto target = *adapted;
+	const auto& luminance = globals::game::renderer->GetRuntimeData().renderTargets[target];
+	if (!luminance.RTV)
+		return;
+
+	if (!a_adaptation || !broadcastPixelShader || !CopyTexture(a_adaptation, REX::W32::AsReal(luminance.RTV), false, broadcastPixelShader.get()))
+		globals::d3d::context->ClearRenderTargetView(REX::W32::AsReal(luminance.RTV), kNeutralLuminance);
+
+	// Same fields the engine sets when it acquires a render target into an ImageSpaceTexture
+	if (luminanceHistory->renderTarget != target) {
+		luminanceHistory->texture.reset();
+		luminanceHistory->renderTarget = target;
+		luminanceHistory->unk0C = UINT32_MAX;
+	}
+}
+
+void EffectManager::UpdateCommonVariablesForEffect(Effect& effect)
+{
+	if (!effect.GetEffect())
+		return;
+
+	auto* depthVariable = effect.GetCachedVariable("TextureDepth");
+	auto* depthResource = depthVariable ? depthVariable->AsShaderResource() : nullptr;
+	if (depthResource && depthResource->IsValid())
+		depthResource->SetResource(GetEffectDepthSRV());
+
+	static const std::string renderTargets[] = {
+		"RenderTargetRGBA32", "RenderTargetRGBA64", "RenderTargetRGBA64F",
+		"RenderTargetR16F", "RenderTargetR32F", "RenderTargetRGB32F",
+		"RenderTarget1024", "RenderTarget512", "RenderTarget256", "RenderTarget128",
+		"RenderTarget64", "RenderTarget32", "RenderTarget16"
+	};
+
+	auto& textureManager = TextureManager::GetSingleton();
+	for (const auto& targetName : renderTargets) {
+		if (auto* texture = textureManager.FindCommonTexture(targetName))
+			effect.SetShaderResourceVariable(targetName, texture->srv.get());
+	}
+
+	const float screenWidth = static_cast<float>(globals::game::graphicsState->screenWidth);
+	const float screenHeight = static_cast<float>(globals::game::graphicsState->screenHeight);
+	const float screenAspect = screenWidth / screenHeight;
+	const float screenSize[4] = { screenWidth, 1.0f / screenWidth, screenAspect, 1.0f / screenAspect };
+	effect.SetVectorVariable("ScreenSize", screenSize, sizeof(screenSize));
+
+	effect.SetVectorVariable("Timer", commonData.timer, sizeof(commonData.timer));
+	effect.SetVectorVariable("Weather", commonData.enbWeather, sizeof(commonData.enbWeather));
+	effect.SetVectorVariable("WeatherAndTime", commonData.enbWeather, sizeof(commonData.enbWeather));
+	effect.SetVectorVariable("TimeOfDay1", commonData.fxTimeOfDay1, sizeof(commonData.fxTimeOfDay1));
+	effect.SetVectorVariable("TimeOfDay2", commonData.fxTimeOfDay2, sizeof(commonData.fxTimeOfDay2));
+	effect.SetVectorVariable("ENightDayFactor", &commonData.eNightDayFactor, sizeof(commonData.eNightDayFactor));
+	effect.SetVectorVariable("EInteriorFactor", &commonData.eInteriorFactor, sizeof(commonData.eInteriorFactor));
+	effect.SetVectorVariable("FieldOfView", &commonData.fieldOfView, sizeof(commonData.fieldOfView));
+	effect.SetVectorVariable("tempInfo1", commonData.tempInfo1, sizeof(commonData.tempInfo1));
+	effect.SetVectorVariable("tempInfo2", commonData.tempInfo2, sizeof(commonData.tempInfo2));
+	effect.SetVectorVariable("LightParameters", commonData.lightParameters, sizeof(commonData.lightParameters));
+
+	static constexpr float adaptiveQuality = 0.0f;
+	effect.SetVectorVariable("AdaptiveQuality", &adaptiveQuality, sizeof(adaptiveQuality));
+
+	static constexpr float tempF[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+	effect.SetVectorVariable("tempF1", tempF, sizeof(tempF));
+	effect.SetVectorVariable("tempF2", tempF, sizeof(tempF));
+	effect.SetVectorVariable("tempF3", tempF, sizeof(tempF));
+
+	static constexpr float bloomSize[4] = { 1024.0f, 1.0f / 1024.0f, 1.0f, 1.0f };
+	effect.SetVectorVariable("BloomSize", bloomSize, sizeof(bloomSize));
+
+	if (&effect != &enbDepthOfField)
+		effect.SetShaderResourceVariable("TextureAperture", enbDepthOfField.GetApertureSRV());
+}
+
+bool EffectManager::CopyTexture(ID3D11ShaderResourceView* a_source, ID3D11RenderTargetView* a_dest, bool a_dither, ID3D11PixelShader* a_pixelShader)
+{
+	if (!a_source || !a_dest || !copyPixelShader || !copyVertexShader) {
+		static Util::OnceFlag logged;
+		if (logged.First())
+			logger::warn("[EFFECTS11] Invalid parameters or shaders not initialized for texture copy");
+		return false;
+	}
+
+	auto context = globals::d3d::context;
+
+	// Set viewport based on destination render target
+	winrt::com_ptr<ID3D11Resource> resource;
+	a_dest->GetResource(resource.put());
+	winrt::com_ptr<ID3D11Texture2D> texture;
+	if (!resource || !resource.try_as(texture) || !texture) {
+		logger::error("[EFFECTS11] Failed to get Texture2D from destination render target");
+		return false;
+	}
+	D3D11_TEXTURE2D_DESC texDesc;
+	texture->GetDesc(&texDesc);
+
+	D3D11_VIEWPORT viewport = {};
+	viewport.TopLeftX = 0.0f;
+	viewport.TopLeftY = 0.0f;
+	viewport.Width = static_cast<float>(texDesc.Width);
+	viewport.Height = static_cast<float>(texDesc.Height);
+	viewport.MinDepth = 0.0f;
+	viewport.MaxDepth = 1.0f;
+	context->RSSetViewports(1, &viewport);
+
+	// Set up for copy operation
+	context->OMSetRenderTargets(1, &a_dest, nullptr);
+	context->OMSetDepthStencilState(nullptr, 0);
+	context->RSSetState(rasterizerState.get());
+	context->OMSetBlendState(blendState.get(), nullptr, 0xFFFFFFFF);
+
+	// Set IA state
+	UINT stride = 20;  // 3 floats position + 2 floats texcoord
+	UINT offset = 0;
+	ID3D11Buffer* vbs[] = { quadVertexBuffer.get() };
+	context->IASetVertexBuffers(0, 1, vbs, &stride, &offset);
+	context->IASetInputLayout(inputLayout.get());
+	context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+
+	// Set shaders
+	context->VSSetShader(copyVertexShader.get(), nullptr, 0);
+	context->PSSetShader(a_pixelShader ? a_pixelShader : copyPixelShader.get(), nullptr, 0);
+
+	// Update dither frame count
+	if (ditherConstantBuffer) {
+		const float ditherAmplitude = a_dither ? 1.0f / 255.0f : 0.0f;
+
+		D3D11_MAPPED_SUBRESOURCE mapped;
+		if (SUCCEEDED(context->Map(ditherConstantBuffer.get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+			struct DitherCB
+			{
+				uint32_t frameCount;
+				float amplitude;
+				uint32_t pad[2];
+			};
+			*static_cast<DitherCB*>(mapped.pData) = { frameCount, ditherAmplitude, { 0, 0 } };
+			context->Unmap(ditherConstantBuffer.get(), 0);
+		}
+		ID3D11Buffer* cbs[] = { ditherConstantBuffer.get() };
+		context->PSSetConstantBuffers(0, 1, cbs);
+	}
+
+	// Set source texture
+	context->PSSetShaderResources(0, 1, &a_source);
+
+	// Draw fullscreen quad
+	context->Draw(4, 0);
+
+	// Clean up SRV binding
+	ID3D11ShaderResourceView* nullSRV = nullptr;
+	context->PSSetShaderResources(0, 1, &nullSRV);
+	return true;
+}
+
+void EffectManager::CopyToMain(TextureManager::Texture& a_result)
+{
+	auto& textureMain = globals::game::renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN];
+	if (!a_result.texture || !textureMain.texture)
+		return;
+
+	auto context = globals::d3d::context;
+	D3D11_TEXTURE2D_DESC srcDesc{}, dstDesc{};
+	a_result.texture->GetDesc(&srcDesc);
+	REX::W32::AsReal(textureMain.texture)->GetDesc(&dstDesc);
+	const bool layoutsMatch = srcDesc.Format == dstDesc.Format && srcDesc.Width == dstDesc.Width && srcDesc.Height == dstDesc.Height &&
+	                          srcDesc.MipLevels == dstDesc.MipLevels && srcDesc.ArraySize == dstDesc.ArraySize &&
+	                          srcDesc.SampleDesc.Count == dstDesc.SampleDesc.Count && srcDesc.SampleDesc.Quality == dstDesc.SampleDesc.Quality;
+	if (layoutsMatch) {
+		context->CopyResource(REX::W32::AsReal(textureMain.texture), a_result.texture.get());
+	} else if (a_result.srv && textureMain.RTV) {
+		CopyTexture(a_result.srv.get(), REX::W32::AsReal(textureMain.RTV), false);
+		ID3D11RenderTargetView* nullRTV = nullptr;
+		context->OMSetRenderTargets(1, &nullRTV, nullptr);
+	}
+}
+
+bool EffectManager::ApplyColorCorrection(ID3D11UnorderedAccessView* textureUAV, ID3D11ShaderResourceView* a_source)
+{
+	auto* computeShader = a_source ? colorCorrectionCopyComputeShader.get() : colorCorrectionComputeShader.get();
+	if (!textureUAV || !computeShader || !colorCorrectionConstantBuffer) {
+		if (!a_source)
+			logger::warn("[EFFECTS11] Invalid parameters or shaders not initialized for color correction");
+		return false;
+	}
+
+	// Get texture dimensions for dispatch
+	winrt::com_ptr<ID3D11Resource> resource;
+	textureUAV->GetResource(resource.put());
+	winrt::com_ptr<ID3D11Texture2D> texture;
+	if (!resource || !resource.try_as(texture) || !texture) {
+		logger::error("[EFFECTS11] Failed to get Texture2D from UAV in ApplyColorCorrection");
+		return false;
+	}
+	D3D11_TEXTURE2D_DESC texDesc;
+	texture->GetDesc(&texDesc);
+
+	auto context = globals::d3d::context;
+
+	ID3D11ShaderResourceView* nullSRV = nullptr;
+	if (a_source) {
+		D3D11_SHADER_RESOURCE_VIEW_DESC sourceDesc{};
+		a_source->GetDesc(&sourceDesc);
+		D3D11_UNORDERED_ACCESS_VIEW_DESC destinationDesc{};
+		textureUAV->GetDesc(&destinationDesc);
+		if (sourceDesc.Format != destinationDesc.Format || sourceDesc.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D || sourceDesc.Texture2D.MostDetailedMip != 0 ||
+			destinationDesc.ViewDimension != D3D11_UAV_DIMENSION_TEXTURE2D || destinationDesc.Texture2D.MipSlice != 0)
+			return false;
+
+		context->OMSetRenderTargets(0, nullptr, nullptr);
+		context->CSSetShaderResources(0, 1, &a_source);
+		winrt::com_ptr<ID3D11ShaderResourceView> boundSource;
+		context->CSGetShaderResources(0, 1, boundSource.put());
+		if (boundSource.get() != a_source) {
+			context->CSSetShaderResources(0, 1, &nullSRV);
+			return false;
+		}
+	}
+
+	auto& settingManager = SettingManager::GetSingleton();
+
+	auto brightness = settingManager.GetValue<float>(ids.brightness);
+	auto gammaCurve = settingManager.GetValue<float>(ids.gammaCurve) * globals::features::linearLighting.GetEffects11InputCurve();
+
+	// Update constant buffer with current settings
+	D3D11_MAPPED_SUBRESOURCE mapped;
+	HRESULT hr = context->Map(colorCorrectionConstantBuffer.get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped);
+	if (FAILED(hr)) {
+		logger::warn("[EFFECTS11] Failed to map color correction constant buffer");
+		if (a_source)
+			context->CSSetShaderResources(0, 1, &nullSRV);
+		return false;
+	}
+	{
+		struct ColorCorrectionCB
+		{
+			float brightness;
+			float gammaCurve;
+			uint32_t frameCount;
+			uint32_t pad;
+		};
+		auto* cbData = static_cast<ColorCorrectionCB*>(mapped.pData);
+		cbData->brightness = brightness;
+		cbData->gammaCurve = gammaCurve;
+		cbData->frameCount = frameCount;
+		context->Unmap(colorCorrectionConstantBuffer.get(), 0);
+	}
+
+	// Set compute shader and resources
+	context->CSSetShader(computeShader, nullptr, 0);
+	ID3D11Buffer* bufferArray[] = { colorCorrectionConstantBuffer.get() };
+	context->CSSetConstantBuffers(0, 1, bufferArray);
+	context->CSSetUnorderedAccessViews(0, 1, &textureUAV, nullptr);
+
+	// Dispatch compute shader (8x8 thread groups)
+	UINT dispatchX = (texDesc.Width + 7) / 8;
+	UINT dispatchY = (texDesc.Height + 7) / 8;
+	context->Dispatch(dispatchX, dispatchY, 1);
+
+	// Clear bindings
+	ID3D11UnorderedAccessView* nullUAV = nullptr;
+	ID3D11Buffer* nullCB = nullptr;
+	context->CSSetShader(nullptr, nullptr, 0);
+	context->CSSetConstantBuffers(0, 1, &nullCB);
+	context->CSSetUnorderedAccessViews(0, 1, &nullUAV, nullptr);
+	if (a_source)
+		context->CSSetShaderResources(0, 1, &nullSRV);
+	return true;
+}
+
+void EffectManager::ReloadShaders()
+{
+	// The Create* helpers also (re)create these buffers through com_ptr::put(), which requires them to be empty
+	copyVertexShader = nullptr;
+	copyPixelShader = nullptr;
+	broadcastPixelShader = nullptr;
+	ditherConstantBuffer = nullptr;
+	colorCorrectionComputeShader = nullptr;
+	colorCorrectionCopyComputeShader = nullptr;
+	colorCorrectionConstantBuffer = nullptr;
+	standardDepthComputeShader = nullptr;
+	CreateCopyShaders();
+	CreateColorCorrectionShader();
+	CreateStandardDepthShader();
+}

@@ -1,0 +1,13 @@
+{
+    "distanceHazeMaxOpacity": 0.46000000834465027,
+    "enabled": 1,
+    "fogHeight": -1565.199951171875,
+    "fogHeightFalloff": 0.15000000596046448,
+    "fogLightingInfluence": 0.7699999809265137,
+    "vanillaFogStrength": 0.25999999046325684,
+    "volumetricDirectionalScatteringIntensity": 2.190000057220459,
+    "volumetricFogEnabled": 1,
+    "volumetricFogNearFadeInDistance": 2133.0,
+    "volumetricLocalLightScatteringIntensity": 1.5499999523162842,
+    "volumetricSkyLightingIntensity": 2.950000047683716
+}
